@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HT-Bridge</title>
+<style>
+:root{--bg:#14161a;--panel:#1d2026;--panel2:#252931;--line:#323742;--fg:#e6e8ec;--dim:#9aa1ad;--acc:#4ea1ff;--ok:#3ccf7a;--warn:#f2b33d;--bad:#ff5a5f;--ht:#c77dff}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg)}
+header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+header h1{font-size:16px;margin:0 8px 0 0}
+nav{display:flex;flex-wrap:wrap;gap:2px}
+nav button{background:none;border:0;color:var(--dim);padding:6px 10px;border-radius:6px;cursor:pointer;font:inherit}
+nav button.on{background:var(--panel2);color:var(--fg)}
+.sp{flex:1}
+button.b{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+button.b:hover{border-color:var(--acc)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#06121f;font-weight:600}
+button.dng{border-color:var(--bad);color:var(--bad)}
+button:disabled{opacity:.45;cursor:not-allowed}
+main{padding:12px;max-width:1200px;margin:0 auto}
+section{display:none}section.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.card h2{font-size:14px;margin:0 0 10px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{padding:3px 10px;border-radius:99px;background:var(--panel2);border:1px solid var(--line);font-size:13px;white-space:nowrap}
+.pill.ok{border-color:var(--ok);color:var(--ok)}.pill.warn{border-color:var(--warn);color:var(--warn)}.pill.bad{border-color:var(--bad);color:var(--bad)}
+.banner{padding:10px 12px;border-radius:8px;margin-bottom:12px;display:none;align-items:center;gap:10px}
+.banner.show{display:flex}
+.banner.warn{background:#3a2e10;border:1px solid var(--warn)}.banner.bad{background:#3a1416;border:1px solid var(--bad)}
+.bars{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;align-items:end}
+.bar{height:110px;background:var(--panel2);border-radius:4px;position:relative;overflow:hidden}
+.bar i{position:absolute;left:0;right:0;bottom:0;background:var(--acc)}
+.bar.ht i{background:var(--ht)}
+.bar b{position:absolute;left:0;right:0;top:50%;border-top:1px dashed #ffffff33}
+.lbl{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;font-size:11px;color:var(--dim);text-align:center;margin-top:3px}
+.lbl span.ht{color:var(--ht);font-weight:700}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{padding:3px 6px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--dim);font-weight:500}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+.f{display:grid;grid-template-columns:140px 1fr;gap:6px 10px;align-items:center;margin-bottom:6px}
+.f label{color:var(--dim)}
+input,select{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 7px;font:inherit;width:100%}
+input[type=checkbox]{width:auto}
+input[type=range]{padding:0}
+.rng{display:grid;grid-template-columns:1fr 70px;gap:6px}
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.err{color:var(--bad);font-size:12px;grid-column:2}
+.mono{font-family:ui-monospace,Consolas,monospace}
+.dim{color:var(--dim)}
+.ax{border-left:4px solid var(--ht)}
+.meter{height:8px;background:var(--panel2);border-radius:4px;position:relative;margin:4px 0 8px}
+.meter i{position:absolute;top:-3px;width:3px;height:14px;background:var(--ht);border-radius:2px}
+.meter s{position:absolute;top:-3px;width:3px;height:14px;background:var(--dim);border-radius:2px;opacity:.6}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:8px 14px;border-radius:8px;display:none;z-index:9;max-width:90vw}
+#dirty{color:var(--warn);font-size:13px;display:none}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+progress{width:100%}
+</style>
+</head>
+<body>
+<header>
+  <h1>HT-Bridge</h1>
+  <nav id="tabs">
+    <button data-t="live" class="on">Live</button>
+    <button data-t="ht">Head Tracking</button>
+    <button data-t="sw">Switches</button>
+    <button data-t="link">Link / Serial</button>
+    <button data-t="sys">Wi-Fi &amp; System</button>
+    <button data-t="fw">Firmware</button>
+  </nav>
+  <span class="sp"></span>
+  <span id="dirty">&#9679; unsaved changes</span>
+  <span class="pill" id="conn">connecting…</span>
+  <button class="b pri" id="save">Save</button>
+</header>
+<main>
+  <div class="banner bad" id="ptBanner"><b>Passthrough active</b><span class="dim">The bridge is stopped and the FC sees no RC. USB is connected to the receiver UART (baud <span id="ptBaud">-</span>).</span><span class="sp"></span><button class="b dng" id="ptExit">Exit passthrough (reboot)</button></div>
+  <div class="banner warn" id="negBanner"><b>CRSF baud negotiation detected.</b><span>v1 does not follow negotiated baud changes. Disable it on the FC: <span class="mono">set crsf_use_negotiated_baud = OFF</span>. <span id="negInfo"></span></span></div>
+  <div class="banner warn" id="armBanner"><b>Armed.</b><span>Saving, OTA, factory reset and passthrough are refused while armed.</span></div>
+
+  <!-- LIVE -->
+  <section id="live" class="on">
+    <div class="card"><div class="pills" id="pills"></div></div>
+    <div class="card"><h2>ELRS in (from receiver)</h2><div class="bars" id="barsIn"></div><div class="lbl" id="lblIn"></div></div>
+    <div class="card"><h2>SBUS in (head tracking)</h2><div class="bars" id="barsSb"></div><div class="lbl" id="lblSb"></div></div>
+    <div class="card"><h2>CRSF out (to FC) <span class="dim" style="text-transform:none">— HT targets in purple</span></h2><div class="bars" id="barsOut"></div><div class="lbl" id="lblOut"></div></div>
+    <div class="grid">
+      <div class="card"><h2>Added latency (RC frames)</h2><table id="latT"></table><div class="row" style="margin-top:8px"><button class="b" id="statsReset">Reset counters</button></div></div>
+      <div class="card"><h2>RX → FC</h2><table id="dirA"></table></div>
+      <div class="card"><h2>FC → RX (telemetry)</h2><table id="dirB"></table></div>
+      <div class="card"><h2>SBUS</h2><table id="sbT"></table></div>
+    </div>
+  </section>
+
+  <!-- HEAD TRACKING -->
+  <section id="ht">
+    <div class="card">
+      <h2>Global</h2>
+      <div class="grid">
+        <div>
+          <div class="f"><label>HT master enable</label><input type="checkbox" data-k="ht.enabled"></div>
+          <div class="f"><label>Allow stick channels</label><input type="checkbox" data-k="ht.allow_stick_channels"></div>
+        </div>
+        <div>
+          <div class="f"><label>Park ramp (ms)</label><input type="number" min="20" max="5000" data-k="ht.ramp_ms"></div>
+          <div class="f"><label>SBUS timeout (ms)</label><input type="number" min="20" max="1000" data-k="ht.sbus_timeout_ms"></div>
+          <div class="f"><label>SBUS hold (ms)</label><input type="number" min="0" max="5000" data-k="ht.sbus_hold_ms"></div>
+        </div>
+      </div>
+      <div class="row">
+        <button class="b" id="recenter">Recenter</button>
+        <button class="b" id="recClear">Clear recenter</button>
+        <span class="sp"></span>
+        <button class="b" id="detectAll">Detect SBUS channels (5 s)</button>
+      </div>
+      <div id="detectOut" class="dim" style="margin-top:8px"></div>
+    </div>
+    <div class="grid" id="axes"></div>
+  </section>
+
+  <!-- SWITCHES -->
+  <section id="sw">
+    <div class="grid" id="switches"></div>
+    <div class="card"><h2>Arm detection</h2>
+      <div class="f"><label>Use FC flight-mode hint</label><input type="checkbox" data-k="switches.arm_use_fm_hint"></div>
+      <p class="dim">When enabled, the device also counts as armed when the FC's CRSF flight-mode string has no disarmed suffix (<span class="mono">*</span>, <span class="mono">!</span> or <span class="mono">?</span>). It can only add "armed", never remove it. FC flight mode: <span class="mono" id="fmNow">-</span></p>
+    </div>
+  </section>
+
+  <!-- LINK -->
+  <section id="link">
+    <div class="card"><h2>Serial</h2>
+      <div class="f"><label>CRSF baud (both sides)</label><select data-k="link.crsf_baud" data-num="1" id="baudSel"></select></div>
+      <div class="f"><label>Bridge mode</label><select data-k="link.bridge_mode"><option value="cut_through">Cut-through (lowest latency)</option><option value="store_forward">Store-and-forward</option></select></div>
+      <div class="f"><label>SBUS speed</label><select data-k="link.sbus_fast" data-bool="1"><option value="false">Normal (100000)</option><option value="true">Fast (200000)</option></select></div>
+      <p class="dim">The receiver and the FC must both use this baud. Cut-through needs equal baud on both sides, which a single setting guarantees. Disable CRSF baud negotiation on the FC (<span class="mono">crsf_use_negotiated_baud = OFF</span>). SBUS speed must match the goggles setting.</p>
+    </div>
+    <div class="card"><h2>Baud negotiation monitor</h2><table id="negT"></table></div>
+  </section>
+
+  <!-- SYSTEM -->
+  <section id="sys">
+    <div class="grid">
+      <div class="card"><h2>Access point</h2>
+        <div class="f"><label>SSID</label><input data-k="wifi.ssid" placeholder="auto: HTBridge-XXXX"></div>
+        <div class="f"><label>Password</label><input data-k="wifi.password" type="text" placeholder="empty = open"></div>
+        <div class="f"><label>Channel</label><input type="number" min="1" max="13" data-k="wifi.channel"></div>
+        <div class="f"><label>TX power (dBm)</label><select data-k="wifi.tx_power_dbm" data-num="1" id="txpSel"></select></div>
+        <div class="f"><label>On delay after disarm (ms)</label><input type="number" min="0" max="60000" data-k="wifi.on_delay_ms"></div>
+        <p class="dim">AP settings take effect the next time Wi-Fi starts (after a reboot or an arm/disarm cycle). Wi-Fi switches off when armed. To force it on, hold BOOT for 3 s (on for 5 minutes).</p>
+      </div>
+      <div class="card"><h2>Configuration</h2>
+        <div class="row">
+          <a class="b" href="/api/export" download style="text-decoration:none"><button class="b">Export JSON</button></a>
+          <label class="b" style="display:inline-block;cursor:pointer;border:1px solid var(--line);border-radius:6px;padding:6px 12px">Import JSON<input type="file" id="importF" accept=".json,application/json" style="display:none"></label>
+        </div>
+        <p class="dim">An import is validated, applied live and marked unsaved. Press Save to keep it.</p>
+        <div class="row"><button class="b dng" id="factory">Factory reset</button><button class="b" id="reboot">Reboot</button></div>
+      </div>
+      <div class="card"><h2>Device</h2><table id="sysT"></table></div>
+    </div>
+  </section>
+
+  <!-- FIRMWARE -->
+  <section id="fw">
+    <div class="card"><h2>Firmware update (OTA)</h2>
+      <p>Upload <span class="mono">firmware.bin</span> from <span class="mono">.pio/build/xiao_s3/</span>. This is refused while armed, and only allowed with props off.</p>
+      <div class="row"><input type="file" id="otaF" accept=".bin" style="max-width:360px"><button class="b pri" id="otaGo">Upload &amp; reboot</button></div>
+      <progress id="otaP" value="0" max="100" style="margin-top:10px"></progress>
+      <div id="otaMsg" class="dim"></div>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const AX=["pitch","yaw","roll"];
+let cfg=null, meta=null, st=null, ws=null;
+
+function toast(m,ms){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||3000);}
+function get(o,p){return p.split(".").reduce((a,k)=>a==null?a:a[k],o);}
+function setp(o,p,v){const k=p.split(".");let c=o;for(let i=0;i<k.length-1;i++){c=c[k[i]]=c[k[i]]||{};}c[k[k.length-1]]=v;return o;}
+async function api(path,opt){const r=await fetch(path,opt);let j={};try{j=await r.json();}catch(e){}j._status=r.status;return j;}
+
+// ---- tabs
+$$("#tabs button").forEach(b=>b.onclick=()=>{$$("#tabs button").forEach(x=>x.classList.toggle("on",x===b));$$("main section").forEach(s=>s.classList.toggle("on",s.id===b.dataset.t));});
+
+// ---- channel options
+function chOpts(none){let s=none?'<option value="0">none</option>':'';for(let i=1;i<=16;i++)s+=`<option value="${i}">CH${i}</option>`;return s;}
+
+// ---- build axis cards
+function axisCard(a){
+  const k=`ht.axes.${a}`;
+  const lim=(w)=>`<div class="f"><label>${w==="in"?"Input":"Output"} min / ctr / max</label><div class="trio">
+    <input type="number" min="800" max="2200" data-k="${k}.${w}_min"><input type="number" min="800" max="2200" data-k="${k}.${w}_center"><input type="number" min="800" max="2200" data-k="${k}.${w}_max"></div></div>`;
+  const rng=(f,mn,mx,stp)=>`<div class="f"><label>${f[0].toUpperCase()+f.slice(1)}</label><div class="rng"><input type="range" min="${mn}" max="${mx}" step="${stp}" data-k="${k}.${f}"><input type="number" min="${mn}" max="${mx}" step="${stp}" data-k="${k}.${f}"></div></div>`;
+  return `<div class="card ax"><h2>${a}</h2>
+  <div class="pills" style="margin-bottom:8px"><span class="pill" id="st_${a}">-</span><span class="pill mono" id="vals_${a}">-</span></div>
+  <div class="meter" id="m_${a}"><s></s><i></i></div>
+  <div class="f"><label>Enabled</label><input type="checkbox" data-k="${k}.enabled"></div>
+  <div class="f"><label>SBUS source</label><div class="row" style="flex-wrap:nowrap"><select data-k="${k}.source_sbus_ch" data-num="1">${chOpts(false)}</select><button class="b" data-detect="${a}" title="Move only this axis for 5 s">Detect</button></div></div>
+  <div class="f"><label>CRSF target</label><select data-k="${k}.target_crsf_ch" data-num="1">${chOpts(true)}</select></div>
+  <div class="err" data-err="${k}.target_crsf_ch" style="margin:-4px 0 6px 150px"></div>
+  ${lim("in")}<div class="err" data-err="${k}.in_min" style="margin:-4px 0 6px 150px"></div>
+  <div class="f"><label>Reverse</label><input type="checkbox" data-k="${k}.reverse"></div>
+  ${rng("deadband",0,0.2,0.005)}${rng("expo",0,1,0.01)}${rng("gain",0.1,3,0.05)}
+  ${lim("out")}<div class="err" data-err="${k}.out_min" style="margin:-4px 0 6px 150px"></div>
+  ${rng("park_offset",-500,500,1).replace("Park_offset","Park offset (µs)")}
+  </div>`;
+}
+$("#axes").innerHTML=AX.map(axisCard).join("");
+
+function swCard(n,title,desc){
+  const k=`switches.${n}`;
+  return `<div class="card"><h2>${title}</h2><p class="dim">${desc}</p>
+  <div class="pills" style="margin-bottom:8px"><span class="pill" id="sw_${n}">-</span><span class="pill mono" id="swv_${n}">-</span></div>
+  <div class="f"><label>Channel</label><select data-k="${k}.ch" data-num="1">${chOpts(true)}</select></div>
+  <div class="f"><label>Threshold (µs)</label><input type="number" min="900" max="2100" data-k="${k}.threshold"></div>
+  <div class="f"><label>Invert</label><input type="checkbox" data-k="${k}.invert"></div>
+  <div class="err" data-err="${k}.ch"></div></div>`;
+}
+$("#switches").innerHTML=swCard("recenter","Recenter","Rising edge captures the current head position as the new centre (RAM only).")+
+  swCard("disable","Disable HT","While active, every axis ramps to its park position.")+
+  swCard("arm","Arm channel","Used for the Wi-Fi policy and to refuse passthrough, save and OTA. Active = armed.");
+
+// ---- bars
+function mkBars(id,lid){let b="",l="";for(let i=0;i<16;i++){b+=`<div class="bar"><b></b><i></i></div>`;l+=`<span>${i+1}</span>`;}$(id).innerHTML=b;$(lid).innerHTML=l;}
+mkBars("#barsIn","#lblIn");mkBars("#barsSb","#lblSb");mkBars("#barsOut","#lblOut");
+function setBars(id,lid,vals,hl){const bs=$(id).children,ls=$(lid).children;for(let i=0;i<16;i++){const v=vals?vals[i]:0;const p=Math.max(0,Math.min(100,(v-880)/(2120-880)*100));bs[i].lastChild.style.height=p+"%";bs[i].title=`CH${i+1}: ${v} µs`;const h=hl&&hl.includes(i+1);bs[i].classList.toggle("ht",h);ls[i].classList.toggle("ht",h);ls[i].textContent=h?`${i+1}`:`${i+1}`;}}
+
+// ---- config binding
+function fillForm(){
+  $$("[data-k]").forEach(el=>{const v=get(cfg,el.dataset.k);if(v===undefined)return;
+    if(el.type==="checkbox")el.checked=!!v;else if(document.activeElement!==el)el.value=String(v);});
+  $("#dirty").style.display=meta&&meta.dirty?"inline":"none";
+}
+function showErrors(errs){
+  $$("[data-err]").forEach(e=>e.textContent="");
+  const unplaced=[];
+  (errs||[]).forEach(e=>{const el=$(`[data-err="${e.field}"]`);if(el)el.textContent=e.msg;else unplaced.push((e.field?e.field+": ":"")+e.msg);});
+  if(unplaced.length)toast(unplaced.join(" · "),6000);
+}
+let pend={},timer=null;
+function queue(path,val){setp(pend,path,val);clearTimeout(timer);timer=setTimeout(flush,350);}
+async function flush(){
+  const body=pend;pend={};
+  const j=await api("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  if(j.config){cfg=j.config;meta=j.meta;}
+  showErrors(j.errors);
+  if(!j.ok)toast("Rejected: "+((j.errors&&j.errors[0]&&j.errors[0].msg)||j.error||"error"),5000);
+  fillForm();
+}
+function valOf(el){
+  if(el.type==="checkbox")return el.checked;
+  if(el.dataset.bool)return el.value==="true";
+  if(el.type==="number"||el.type==="range"||el.dataset.num)return Number(el.value);
+  return el.value;
+}
+$$("[data-k]").forEach(el=>{
+  const ev=(el.type==="range"||el.type==="checkbox"||el.tagName==="SELECT")?"input":"change";
+  el.addEventListener(ev,()=>{const v=valOf(el);
+    $$(`[data-k="${el.dataset.k}"]`).forEach(o=>{if(o!==el&&o.type!=="checkbox")o.value=v;});
+    setp(cfg,el.dataset.k,v);queue(el.dataset.k,v);});
+});
+
+async function loadCfg(){
+  const j=await api("/api/config");if(!j.config)return;cfg=j.config;meta=j.meta;
+  $("#baudSel").innerHTML=meta.bauds.map(b=>`<option value="${b}">${b}</option>`).join("");
+  $("#txpSel").innerHTML=meta.tx_powers.map(b=>`<option value="${b}">${b}</option>`).join("");
+  fillForm();
+}
+
+// ---- buttons
+$("#save").onclick=async()=>{if(Object.keys(pend).length){clearTimeout(timer);await flush();}
+  const j=await api("/api/save",{method:"POST"});toast(j.ok?"Saved":"Save failed: "+j.error,4000);if(j.ok&&meta){meta.dirty=false;fillForm();}};
+$("#recenter").onclick=()=>api("/api/recenter",{method:"POST"}).then(()=>toast("Recentered"));
+$("#recClear").onclick=()=>api("/api/recenter/clear",{method:"POST"}).then(()=>toast("Recenter cleared"));
+$("#statsReset").onclick=()=>api("/api/stats/reset",{method:"POST"});
+$("#reboot").onclick=()=>{if(confirm("Reboot the device?"))api("/api/reboot",{method:"POST"}).then(()=>toast("Rebooting…"));};
+$("#factory").onclick=async()=>{if(!confirm("Erase all settings and reboot?"))return;const j=await api("/api/factory-reset",{method:"POST"});toast(j.ok?"Reset, rebooting…":"Refused: "+j.error,5000);};
+$("#ptExit").onclick=()=>{if(confirm("Exit passthrough and reboot the bridge?"))api("/api/passthrough/exit",{method:"POST"});};
+$("#importF").onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();
+  const j=await api("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:txt});
+  if(j.config){cfg=j.config;meta=j.meta;fillForm();}showErrors(j.errors);toast(j.ok?"Imported (not saved yet)":"Import rejected",5000);e.target.value="";};
+$("#otaGo").onclick=()=>{const f=$("#otaF").files[0];if(!f){toast("Choose a .bin file");return;}
+  if(st&&(st.armed||st.armed_latched)){toast("Refused: armed",4000);return;}
+  const x=new XMLHttpRequest(),fd=new FormData();fd.append("firmware",f,f.name);
+  x.upload.onprogress=e=>{if(e.lengthComputable)$("#otaP").value=e.loaded/e.total*100;};
+  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText);}catch(e){}$("#otaMsg").textContent=j.ok?"Update OK, rebooting…":"Failed: "+(j.error||x.status);};
+  x.onerror=()=>$("#otaMsg").textContent="Upload error";
+  x.open("POST","/api/ota");x.send(fd);$("#otaMsg").textContent="Uploading…";};
+
+// ---- SBUS auto-detect (client side): rank channels by variance over 5 s
+let det=null;
+function startDetect(axis){
+  det={axis,samples:[],t0:Date.now()};
+  $("#detectOut").textContent=axis?`Move only your head's ${axis} for 5 s…`:"Move your head through pitch, yaw and roll for 5 s…";
+  setTimeout(finishDetect,5000);
+}
+function finishDetect(){
+  if(!det)return;const S=det.samples;const ax=det.axis;det=null;
+  if(S.length<10){$("#detectOut").textContent="Not enough SBUS data (is SBUS connected?)";return;}
+  const v=[];for(let c=0;c<16;c++){let m=0;S.forEach(s=>m+=s[c]);m/=S.length;let q=0;S.forEach(s=>q+=(s[c]-m)**2);v.push({ch:c+1,sd:Math.sqrt(q/S.length)});}
+  v.sort((a,b)=>b.sd-a.sd);
+  const rank=v.slice(0,5).map(x=>`CH${x.ch} (σ ${x.sd.toFixed(0)} µs)`).join(", ");
+  if(ax){const best=v[0];if(best.sd<15){$("#detectOut").textContent="No movement detected. Ranking: "+rank;return;}
+    $("#detectOut").innerHTML=`Proposed ${ax} source: <b>CH${best.ch}</b>. Ranking: ${rank} <button class="b" id="detApply">Apply</button>`;
+    $("#detApply").onclick=()=>{setp(cfg,`ht.axes.${ax}.source_sbus_ch`,best.ch);queue(`ht.axes.${ax}.source_sbus_ch`,best.ch);fillForm();};return;}
+  const top=v.filter(x=>x.sd>=15).slice(0,3).map(x=>x.ch).sort((a,b)=>a-b);
+  if(top.length<3){$("#detectOut").textContent="Fewer than 3 moving channels found. Ranking: "+rank;return;}
+  $("#detectOut").innerHTML=`Moving channels: ${rank}.<br>Proposal (in channel order): pitch=CH${top[0]}, yaw=CH${top[1]}, roll=CH${top[2]}. Use the per-axis Detect buttons to tell axes apart. <button class="b" id="detApply">Apply</button>`;
+  $("#detApply").onclick=()=>{AX.forEach((a,i)=>{setp(cfg,`ht.axes.${a}.source_sbus_ch`,top[i]);queue(`ht.axes.${a}.source_sbus_ch`,top[i]);});fillForm();};
+}
+$("#detectAll").onclick=()=>startDetect(null);
+$$("[data-detect]").forEach(b=>b.onclick=()=>startDetect(b.dataset.detect));
+
+// ---- live render
+function pill(t,cls){return `<span class="pill ${cls||""}">${t}</span>`;}
+function row(k,v){return `<tr><th>${k}</th><td class="n">${v}</td></tr>`;}
+function dirTable(d){let s=row("bytes",d.bytes)+row("bytes/s",d.bps)+row("frames ok",d.frames)+row("CRC errors",d.crc)+row("UART overrun",d.ovr)+row("framing / parity",d.fe+" / "+d.pe)+row("TX drops",d.drops);
+  for(const [k,v] of Object.entries(d.types||{}))s+=row(`<span class="dim">${k}</span>`,v);return s;}
+function render(){
+  if(!st)return;
+  if(det&&st.sbus)det.samples.push(st.sbus.slice());
+  const tg=st.targets.filter(x=>x>0), src=st.sources;
+  const stCls={live:"ok",parked:"warn","sbus-lost":"bad",disabled:"","no-target":""};
+  let p=pill(`ELRS ${st.link.up?"UP":"down"} · ${st.link.fps} fps`,st.link.up?"ok":"bad");
+  const sbf=st.sbus_st, sbok=sbf.age_ms>=0&&sbf.age_ms<200&&!(sbf.flags&8);
+  p+=pill(`SBUS ${sbf.fps} fps${sbf.flags&4?" · frame-lost":""}${sbf.flags&8?" · FAILSAFE":""}`,sbok?"ok":"bad");
+  p+=pill(st.armed?"ARMED":(st.armed_latched?"armed (link lost)":"disarmed"),st.armed||st.armed_latched?"bad":"ok");
+  st.axes.forEach((a,i)=>p+=pill(`${AX[i]}: ${a.state}`,stCls[a.state]));
+  if(st.pt.active)p+=pill("PASSTHROUGH","bad");
+  p+=pill(`Wi-Fi ${st.wifi.clients} client(s)${st.wifi.forced_s?` · forced ${st.wifi.forced_s}s`:""}`);
+  $("#pills").innerHTML=p;
+  setBars("#barsIn","#lblIn",st.rc_in,null);
+  setBars("#barsSb","#lblSb",st.sbus,src);
+  setBars("#barsOut","#lblOut",st.rc_out,tg);
+  const L=st.lat;
+  $("#latT").innerHTML=row("mode",L.mode)+row("frames",L.n)+(L.n?row("min / avg / max",`${L.min} / ${L.avg} / ${L.max} µs`)+row("p99",`${L.p99} µs`)+row("worst byte avg / max",`${L.worst_avg} / ${L.worst_max} µs`):"")+
+    `<tr><td colspan="2" class="dim" style="font-size:12px">Time from reading the RC frame's last byte to writing the corresponding output byte (CPU cycle counter). The worst byte includes the hold time in store-and-forward mode. UART wire time is not included; measure that with a logic analyzer.</td></tr>`;
+  $("#dirA").innerHTML=dirTable(st.dirs.rx2fc);$("#dirB").innerHTML=dirTable(st.dirs.fc2rx);
+  $("#sbT").innerHTML=row("frames",sbf.frames)+row("frame-lost flags",sbf.lost_flags)+row("failsafe flags",sbf.failsafe_flags)+row("last frame age",sbf.age_ms<0?"never":sbf.age_ms+" ms")+row("resyncs",sbf.resyncs)+row("UART framing / parity / overrun",`${sbf.fe} / ${sbf.pe} / ${sbf.ovr}`);
+  // HT cards
+  st.axes.forEach((a,i)=>{const n=AX[i];const e=$("#st_"+n);if(!e)return;e.textContent=a.state+(a.blend&&a.blend<100?` (${a.blend}%)`:"");e.className="pill "+(stCls[a.state]||"");
+    $("#vals_"+n).textContent=`in ${a.in||"-"} → live ${a.live} → out ${a.out} µs${a.rc?` · rc ${a.rc}`:""}`;
+    const m=$("#m_"+n);const pc=v=>Math.max(0,Math.min(100,(v-880)/(2120-880)*100));m.querySelector("i").style.left=pc(a.out)+"%";m.querySelector("s").style.left=pc(a.live)+"%";});
+  // switches
+  const swv=(c)=>c?`CH${c}: ${st.rc_in[c-1]} µs`:"no channel";
+  if(cfg){[["recenter",st.sw.recenter],["disable",st.sw.disable],["arm",st.armed_sw]].forEach(([n,on])=>{const e=$("#sw_"+n);e.textContent=on?"ACTIVE":"inactive";e.className="pill "+(on?(n==="arm"?"bad":"warn"):"");$("#swv_"+n).textContent=swv(cfg.switches[n].ch);});}
+  $("#fmNow").textContent=st.fm_fresh?`"${st.fm}" → ${st.fm_armed?"armed":"disarmed"}`:"none received";
+  // banners
+  $("#ptBanner").classList.toggle("show",st.pt.active);$("#ptBaud").textContent=st.pt.baud;
+  const neg=st.baud_neg.proposals>0||st.baud_neg.responses>0;$("#negBanner").classList.toggle("show",neg);
+  $("#negInfo").textContent=neg?`(proposals: ${st.baud_neg.proposals}, last proposed ${st.baud_neg.proposed}; FC ${st.baud_neg.responses?(st.baud_neg.accepted?"ACCEPTED":"rejected"):"no response"})`:"";
+  $("#negT").innerHTML=row("RX→FC proposals",st.baud_neg.proposals)+row("last proposed baud",st.baud_neg.proposed||"-")+row("FC responses",st.baud_neg.responses)+row("last FC answer",st.baud_neg.responses?(st.baud_neg.accepted?"accepted (baud will change!)":"rejected"):"-");
+  $("#armBanner").classList.toggle("show",!!(st.armed||st.armed_latched));
+  $("#sysT").innerHTML=row("firmware",st.sys.fw+(meta?` (${meta.build})`:""))+row("uptime",(st.t/1000).toFixed(0)+" s")+row("boot → bridge",st.sys.boot_to_bridge_us+" µs")+row("bridge loop",st.sys.loops_per_s.toLocaleString()+" /s")+row("max core-1 stall seen",st.sys.max_stall_ms+" ms")+row("free heap",st.sys.heap)+row("config source",st.sys.cfg_load)+row("SSID",st.wifi.ssid);
+  if(meta&&meta.dirty!==st.sys.dirty){meta.dirty=st.sys.dirty;fillForm();}
+}
+
+// ---- websocket
+function connect(){
+  ws=new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen=()=>{$("#conn").textContent="live";$("#conn").className="pill ok";};
+  ws.onclose=()=>{$("#conn").textContent="offline";$("#conn").className="pill bad";setTimeout(connect,2000);};
+  ws.onmessage=e=>{try{st=JSON.parse(e.data);}catch(x){return;}requestAnimationFrame(render);};
+}
+loadCfg().then(connect);
+</script>
+</body>
+</html>

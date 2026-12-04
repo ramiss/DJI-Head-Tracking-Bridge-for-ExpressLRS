@@ -1,0 +1,376 @@
+// Head-tracking pipeline, switches and arm-state tests.
+#include <math.h>
+#include <unity.h>
+
+#include "ht/arm_state.h"
+#include "ht/ht_processor.h"
+#include "proto/crsf.h"
+
+using namespace htb;
+using namespace htb::htmath;
+
+void setUp() {}
+void tearDown() {}
+
+static Config cfg;
+static HtProcessor ht;
+static uint32_t now_us;
+
+static void reset() {
+    cfg = defaultConfig();
+    cfg.axis[AXIS_PITCH].target_crsf_ch = 6;
+    cfg.axis[AXIS_YAW].target_crsf_ch = 7;
+    cfg.axis[AXIS_ROLL].target_crsf_ch = 8;
+    ht = HtProcessor();
+    ht.setConfig(&cfg);
+    now_us = 1000000;
+}
+
+static SbusFrame sbusUs(float pitch_us, float yaw_us, float roll_us, uint8_t flags = 0) {
+    SbusFrame f{};
+    for (int i = 0; i < 16; i++) f.ch[i] = 992;
+    f.ch[13] = crsf::usToRaw(pitch_us);  // default sources 14/15/16 (1-based)
+    f.ch[14] = crsf::usToRaw(yaw_us);
+    f.ch[15] = crsf::usToRaw(roll_us);
+    f.flags = flags;
+    return f;
+}
+
+// Advance time in 1 ms steps, feeding an SBUS frame every 7 ms if given.
+static void run(uint32_t ms, const SbusFrame* f = nullptr) {
+    for (uint32_t i = 0; i < ms; i++) {
+        now_us += 1000;
+        if (f && (i % 7) == 0) ht.onSbusFrame(*f, now_us);
+        ht.update(now_us);
+    }
+}
+
+// ---- math ------------------------------------------------------------------
+static void test_normalize_asymmetric() {
+    TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.0f, normalize(1400, 1000, 1400, 2000));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5, 1.0f, normalize(2000, 1000, 1400, 2000));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5, -1.0f, normalize(1000, 1000, 1400, 2000));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.5f, normalize(1700, 1000, 1400, 2000));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5, -0.5f, normalize(1200, 1000, 1400, 2000));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5, 1.0f, normalize(2500, 1000, 1400, 2000));  // clamp
+    TEST_ASSERT_FLOAT_WITHIN(1e-5, -1.0f, normalize(500, 1000, 1400, 2000));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3, 1700.0f, denormalize(0.5f, 1000, 1400, 2000));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3, 1200.0f, denormalize(-0.5f, 1000, 1400, 2000));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3, 2000.0f, denormalize(3.0f, 1000, 1400, 2000));
+}
+
+static void test_deadband_continuity() {
+    const float db = 0.1f;
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, deadband(0.05f, db));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, deadband(-0.1f, db));
+    TEST_ASSERT_FLOAT_WITHIN(2e-4, 0.0f, deadband(0.1001f, db));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.0f, deadband(1.0f, db));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6, -1.0f, deadband(-1.0f, db));
+    // Continuous and monotonic across the whole range.
+    float prev = deadband(-1.0f, db);
+    for (int i = -1000; i <= 1000; i++) {
+        float v = deadband(i / 1000.0f, db);
+        TEST_ASSERT_TRUE(v >= prev - 1e-6f);
+        TEST_ASSERT_TRUE(fabsf(v - prev) < 0.0021f);
+        prev = v;
+    }
+}
+
+static void test_expo() {
+    TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.5f, expo(0.5f, 0.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.125f, expo(0.5f, 1.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.0f, expo(1.0f, 0.7f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6, -1.0f, expo(-1.0f, 0.7f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6, -0.3125f, expo(-0.5f, 0.5f));
+}
+
+// ---- pipeline ------------------------------------------------------------------
+static void test_boot_starts_parked_then_ramps_live() {
+    reset();
+    run(1);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1500.0f, ht.outUs(AXIS_YAW));  // park, no step
+    SbusFrame f = sbusUs(1500, 1756, 1500);  // yaw at +0.5
+    run(1, &f);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1756.0f, ht.liveUs(AXIS_YAW));
+    TEST_ASSERT_TRUE(ht.outUs(AXIS_YAW) < 1510.0f);  // ramping, not stepped
+    run(150, &f);
+    TEST_ASSERT_FLOAT_WITHIN(5.0f, 1500.0f + 0.5f * 256.0f, ht.outUs(AXIS_YAW));  // ~half way
+    run(200, &f);
+    TEST_ASSERT_FLOAT_WITHIN(0.6f, 1756.0f, ht.outUs(AXIS_YAW));
+}
+
+static void test_ramp_timing_full_scale() {
+    reset();
+    cfg.ramp_ms = 300;
+    SbusFrame f = sbusUs(1500, 1500, 1500);
+    run(400, &f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, ht.blend(AXIS_PITCH));
+    cfg.axis[AXIS_PITCH].enabled = false;
+    run(150, &f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.5f, ht.blend(AXIS_PITCH));
+    run(150, &f);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, ht.blend(AXIS_PITCH));
+    // Max change per 1 ms step is bounded (no steps).
+    cfg.axis[AXIS_PITCH].enabled = true;
+    SbusFrame g = sbusUs(2012, 1500, 1500);
+    float prev = ht.outUs(AXIS_PITCH);
+    for (int i = 0; i < 400; i++) {
+        run(1, &g);
+        float v = ht.outUs(AXIS_PITCH);
+        TEST_ASSERT_TRUE(fabsf(v - prev) <= 512.0f / 300.0f + 0.01f);
+        prev = v;
+    }
+}
+
+static void test_reverse_gain_limits() {
+    reset();
+    AxisCfg& a = cfg.axis[AXIS_PITCH];
+    a.reverse = true;
+    a.gain = 2.0f;
+    a.out_min = 1100;
+    a.out_center = 1400;
+    a.out_max = 1900;
+    SbusFrame f = sbusUs(1500 - 128, 1500, 1500);  // n = -0.25 -> rev +0.25 -> gain 0.5
+    run(500, &f);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 1400 + 0.5f * 500, ht.outUs(AXIS_PITCH));
+    f = sbusUs(1100, 1500, 1500);  // n=-0.78 -> rev +0.78 -> gain clamps 1
+    run(50, &f);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1900.0f, ht.liveUs(AXIS_PITCH));
+}
+
+static void test_asymmetric_input_limits() {
+    reset();
+    AxisCfg& a = cfg.axis[AXIS_ROLL];
+    a.in_min = 1000;
+    a.in_center = 1600;
+    a.in_max = 1800;
+    SbusFrame f = sbusUs(1500, 1500, 1700);  // +0.5
+    run(10, &f);
+    TEST_ASSERT_FLOAT_WITHIN(1.5f, 1500 + 0.5f * 512, ht.liveUs(AXIS_ROLL));
+    f = sbusUs(1500, 1500, 1300);  // -0.5
+    run(10, &f);
+    TEST_ASSERT_FLOAT_WITHIN(1.5f, 1500 - 0.5f * 512, ht.liveUs(AXIS_ROLL));
+}
+
+static void test_recenter_and_clear() {
+    reset();
+    SbusFrame f = sbusUs(1600, 1500, 1500);
+    run(400, &f);
+    TEST_ASSERT_TRUE(ht.liveUs(AXIS_PITCH) > 1590.0f);
+    ht.requestRecenter();
+    run(1, &f);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1500.0f, ht.liveUs(AXIS_PITCH));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3, 100.0f / 512.0f, ht.recenterOffset(AXIS_PITCH));
+    ht.clearRecenter();
+    run(1, &f);
+    TEST_ASSERT_TRUE(ht.liveUs(AXIS_PITCH) > 1590.0f);
+}
+
+static void test_recenter_switch_edge() {
+    reset();
+    cfg.sw_recenter = {9, 1700, false};
+    SbusFrame f = sbusUs(1600, 1500, 1500);
+    run(400, &f);
+    uint16_t rc[16];
+    for (auto& v : rc) v = 992;
+    rc[8] = crsf::usToRaw(2000);  // switch already ON at first sample: no trigger
+    ht.onRcFrame(rc);
+    run(1, &f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, ht.recenterOffset(AXIS_PITCH));
+    rc[8] = crsf::usToRaw(1000);
+    ht.onRcFrame(rc);
+    run(1, &f);
+    rc[8] = crsf::usToRaw(2000);  // rising edge
+    ht.onRcFrame(rc);
+    run(1, &f);
+    TEST_ASSERT_TRUE(ht.recenterOffset(AXIS_PITCH) > 0.1f);
+}
+
+static void test_disable_switch_parks_with_offset() {
+    reset();
+    cfg.sw_disable = {10, 1700, false};
+    cfg.axis[AXIS_YAW].park_offset = -100;
+    SbusFrame f = sbusUs(1500, 1800, 1500);
+    run(400, &f);
+    uint16_t rc[16];
+    for (auto& v : rc) v = 992;
+    rc[9] = crsf::usToRaw(1900);
+    ht.onRcFrame(rc);
+    run(400, &f);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1400.0f, ht.outUs(AXIS_YAW));
+    AxisLive al;
+    ht.axisLive(AXIS_YAW, al);
+    TEST_ASSERT_EQUAL(AXIS_STATE_PARKED, al.state);
+    // Park clamps to output limits.
+    cfg.axis[AXIS_YAW].park_offset = 500;
+    cfg.axis[AXIS_YAW].out_max = 1800;
+    run(400, &f);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1800.0f, ht.outUs(AXIS_YAW));
+    // Release -> back to live, ramped.
+    rc[9] = crsf::usToRaw(1100);
+    ht.onRcFrame(rc);
+    run(5, &f);
+    TEST_ASSERT_TRUE(ht.outUs(AXIS_YAW) > 1700.0f);
+}
+
+static void test_sbus_timeout_hold_then_park() {
+    reset();
+    cfg.sbus_timeout_ms = 100;
+    cfg.sbus_hold_ms = 500;
+    cfg.ramp_ms = 300;
+    SbusFrame f = sbusUs(1500, 1800, 1500);
+    run(400, &f);
+    float live = ht.outUs(AXIS_YAW);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1800.0f, live);
+    run(90);  // frames stop
+    TEST_ASSERT_FALSE(ht.sbusLost());
+    run(20);  // timeout passed
+    TEST_ASSERT_TRUE(ht.sbusLost());
+    run(470);  // still holding
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1800.0f, ht.outUs(AXIS_YAW));
+    run(40);  // hold elapsed, ramp begins
+    TEST_ASSERT_TRUE(ht.outUs(AXIS_YAW) < 1800.0f);
+    run(300);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1500.0f, ht.outUs(AXIS_YAW));
+    // Recovery: ramp back.
+    run(1, &f);
+    TEST_ASSERT_FALSE(ht.sbusLost());
+    TEST_ASSERT_TRUE(ht.outUs(AXIS_YAW) < 1510.0f);
+    run(320, &f);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1800.0f, ht.outUs(AXIS_YAW));
+}
+
+static void test_sbus_failsafe_flag_is_lost_and_values_ignored() {
+    reset();
+    SbusFrame f = sbusUs(1500, 1700, 1500);
+    run(400, &f);
+    SbusFrame fs = sbusUs(1500, 1000, 1500, sbus::FLAG_FAILSAFE);
+    run(1, &fs);
+    TEST_ASSERT_TRUE(ht.sbusLost());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1700.0f, ht.liveUs(AXIS_YAW));  // failsafe values not used
+    run(900, &fs);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1500.0f, ht.outUs(AXIS_YAW));
+}
+
+static void test_frame_lost_flag_alone_is_not_lost() {
+    reset();
+    SbusFrame f = sbusUs(1500, 1700, 1500, sbus::FLAG_FRAME_LOST);
+    run(400, &f);
+    TEST_ASSERT_FALSE(ht.sbusLost());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1700.0f, ht.outUs(AXIS_YAW));
+}
+
+static void test_patch_table_and_master_disable() {
+    reset();
+    SbusFrame f = sbusUs(1500, 1756, 1500);
+    run(400, &f);
+    crsf::PatchTable t;
+    ht.buildPatch(t);
+    TEST_ASSERT_TRUE(t.any);
+    uint8_t p[22] = {0};
+    for (int i = 0; i < 22; i++) p[i] = (uint8_t)((p[i] & ~t.mask[i]) | t.val[i]);
+    uint16_t ch[16];
+    crsf::unpackChannels(p, ch);
+    TEST_ASSERT_EQUAL_UINT16(crsf::usToRaw(1756), ch[6]);  // yaw -> CH7
+    TEST_ASSERT_EQUAL_UINT16(992, ch[5]);                  // pitch -> CH6 centre
+    TEST_ASSERT_EQUAL_UINT16(0, ch[0]);                    // untouched
+    cfg.ht_enabled = false;
+    run(1, &f);
+    ht.buildPatch(t);
+    TEST_ASSERT_FALSE(t.any);
+    for (int i = 0; i < 22; i++) TEST_ASSERT_EQUAL_HEX8(0, t.mask[i]);
+}
+
+static void test_no_target_not_patched() {
+    reset();
+    cfg.axis[AXIS_PITCH].target_crsf_ch = 0;
+    cfg.axis[AXIS_YAW].target_crsf_ch = 0;
+    cfg.axis[AXIS_ROLL].target_crsf_ch = 0;
+    run(10);
+    crsf::PatchTable t;
+    ht.buildPatch(t);
+    TEST_ASSERT_FALSE(t.any);
+}
+
+// ---- switches ------------------------------------------------------------------
+static void test_switch_threshold_and_invert() {
+    uint16_t rc[16];
+    for (auto& v : rc) v = 992;
+    SwitchCfg s{5, 1500, false};
+    rc[4] = crsf::usToRaw(1501);
+    TEST_ASSERT_TRUE(switchActive(s, rc));
+    rc[4] = crsf::usToRaw(1499);
+    TEST_ASSERT_FALSE(switchActive(s, rc));
+    s.invert = true;
+    TEST_ASSERT_TRUE(switchActive(s, rc));
+    s.ch = 0;
+    TEST_ASSERT_FALSE(switchActive(s, rc));
+}
+
+static void test_edge_detector() {
+    EdgeDetector e;
+    TEST_ASSERT_FALSE(e.update(true));  // initial state only
+    TEST_ASSERT_FALSE(e.update(true));
+    TEST_ASSERT_FALSE(e.update(false));
+    TEST_ASSERT_TRUE(e.update(true));
+    TEST_ASSERT_FALSE(e.update(true));
+}
+
+// ---- arm state -----------------------------------------------------------------
+static void test_flight_mode_hint() {
+    TEST_ASSERT_FALSE(flightModeIndicatesArmed("ACRO*"));
+    TEST_ASSERT_FALSE(flightModeIndicatesArmed("ANGL!"));
+    TEST_ASSERT_FALSE(flightModeIndicatesArmed("HOR?"));
+    TEST_ASSERT_TRUE(flightModeIndicatesArmed("ACRO"));
+    TEST_ASSERT_TRUE(flightModeIndicatesArmed("AIR"));
+    TEST_ASSERT_TRUE(flightModeIndicatesArmed("!FS!"));  // failsafe: conservative
+    TEST_ASSERT_FALSE(flightModeIndicatesArmed(""));
+}
+
+static void test_arm_tracker() {
+    ArmTracker a;
+    a.update(0, false);
+    TEST_ASSERT_FALSE(a.linkUp());
+    TEST_ASSERT_FALSE(a.armed());
+    a.onRcFrame(true, 100);
+    a.update(100, false);
+    TEST_ASSERT_TRUE(a.linkUp());
+    TEST_ASSERT_TRUE(a.armed());
+    a.update(100 + kLinkTimeoutMs + 1, false);
+    TEST_ASSERT_FALSE(a.linkUp());
+    TEST_ASSERT_FALSE(a.armed());
+    // FM hint ORs in when enabled.
+    a.onRcFrame(false, 2000);
+    a.onFlightMode("ACRO", 2000);
+    a.update(2000, false);
+    TEST_ASSERT_FALSE(a.armed());
+    a.update(2000, true);
+    TEST_ASSERT_TRUE(a.armed());
+    a.onFlightMode("ACRO*", 2010);
+    a.update(2010, true);
+    TEST_ASSERT_FALSE(a.armed());
+}
+
+int main(int, char**) {
+    UNITY_BEGIN();
+    RUN_TEST(test_normalize_asymmetric);
+    RUN_TEST(test_deadband_continuity);
+    RUN_TEST(test_expo);
+    RUN_TEST(test_boot_starts_parked_then_ramps_live);
+    RUN_TEST(test_ramp_timing_full_scale);
+    RUN_TEST(test_reverse_gain_limits);
+    RUN_TEST(test_asymmetric_input_limits);
+    RUN_TEST(test_recenter_and_clear);
+    RUN_TEST(test_recenter_switch_edge);
+    RUN_TEST(test_disable_switch_parks_with_offset);
+    RUN_TEST(test_sbus_timeout_hold_then_park);
+    RUN_TEST(test_sbus_failsafe_flag_is_lost_and_values_ignored);
+    RUN_TEST(test_frame_lost_flag_alone_is_not_lost);
+    RUN_TEST(test_patch_table_and_master_disable);
+    RUN_TEST(test_no_target_not_patched);
+    RUN_TEST(test_switch_threshold_and_invert);
+    RUN_TEST(test_edge_detector);
+    RUN_TEST(test_flight_mode_hint);
+    RUN_TEST(test_arm_tracker);
+    return UNITY_END();
+}

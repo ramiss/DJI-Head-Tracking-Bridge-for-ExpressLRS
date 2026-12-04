@@ -1,0 +1,201 @@
+#include "usb/usb_mgr.h"
+
+#include <Arduino.h>
+#include <USB.h>
+#include <atomic>
+#include <stdarg.h>
+
+#include "bridge/bridge_core.h"
+#include "esp32-hal-tinyusb.h"
+#include "config/config_manager.h"
+#include "diag/status_json.h"
+#include "diag/supervisor.h"
+#include "usb/bf_cli.h"
+#include "version.h"
+
+#if !ARDUINO_USB_CDC_ON_BOOT || ARDUINO_USB_MODE
+#error "HT-Bridge needs TinyUSB CDC: build with -DARDUINO_USB_MODE=0 -DARDUINO_USB_CDC_ON_BOOT=1"
+#endif
+
+namespace htb {
+namespace usb {
+
+namespace {
+
+std::atomic<bool> s_log{false};
+std::atomic<bool> s_pt{false};
+std::atomic<bool> s_exit_req{false};
+
+SemaphoreHandle_t s_tx_mtx;
+
+// Write through TinyUSB directly: Arduino's USBCDC::write() silently drops
+// data unless the host asserts DTR, and passthrough must ignore DTR/RTS.
+// Gives up after ~20 ms if the host is not reading (never blocks for long).
+size_t cdcWrite(const uint8_t* d, size_t n) {
+    if (!tud_ready()) return 0;
+    xSemaphoreTake(s_tx_mtx, portMAX_DELAY);
+    size_t done = 0;
+    uint32_t t0 = millis();
+    while (done < n) {
+        uint32_t room = tud_cdc_n_write_available(0);
+        if (room == 0) {
+            tud_cdc_n_write_flush(0);
+            if (millis() - t0 > 20 || !tud_ready()) break;
+            vTaskDelay(1);
+            continue;
+        }
+        uint32_t k = n - done < room ? n - done : room;
+        done += tud_cdc_n_write(0, d + done, k);
+    }
+    tud_cdc_n_write_flush(0);
+    xSemaphoreGive(s_tx_mtx);
+    return done;
+}
+
+void writeAll(const char* s, size_t n) { cdcWrite((const uint8_t*)s, n); }
+
+class Host : public CliHost {
+   public:
+    void write(const char* s, size_t n) override { writeAll(s, n); }
+
+    bool passthroughBlockedByArm() override {
+        bridge::ArmView v = bridge::armView();
+        return v.armed || supervisor::armedLatched();
+    }
+
+    bool startPassthrough(uint32_t baud, char* err, size_t n) override {
+        // Make sure 1200-baud / DTR patterns cannot reset the S3 while the
+        // receiver is being flashed through us.
+        Serial.enableReboot(false);
+        if (!bridge::enterPassthrough(baud)) {
+            Serial.enableReboot(true);
+            snprintf(err, n, "BRIDGE DID NOT ENTER PASSTHROUGH");
+            return false;
+        }
+        s_pt.store(true);
+        return true;
+    }
+
+    void printStatus() override {
+        String s;
+        status::buildText(s);
+        writeAll(s.c_str(), s.length());
+    }
+
+    void printConfig() override {
+        JsonDocument d;
+        toJson(cfgmgr::current(), d.to<JsonObject>());
+        String s;
+        serializeJsonPretty(d, s);
+        s.replace("\n", "\r\n");
+        s += "\r\n";
+        writeAll(s.c_str(), s.length());
+    }
+
+    void setLog(bool on) override { s_log.store(on); }
+    bool logEnabled() override { return s_log.load(); }
+    void reboot() override {
+        Serial.flush();
+        delay(50);
+        esp_restart();
+    }
+    const char* firmwareVersion() override { return HTB_FW_VERSION; }
+};
+
+Host s_host;
+UsbCli s_cli(s_host);
+
+void onCdcEvent(void*, esp_event_base_t, int32_t id, void* data) {
+    if (id != ARDUINO_USB_CDC_LINE_CODING_EVENT || !s_pt.load()) return;
+    auto* e = (arduino_usb_cdc_event_data_t*)data;
+    uint32_t baud = e->line_coding.bit_rate;
+    // Follow the host (esptool changes baud after loading its stub).
+    // DTR/RTS are ignored; port close/reopen does not exit passthrough.
+    if (baud >= 1200 && baud <= 5000000) bridge::setPassthroughBaud(baud);
+}
+
+void onUsbEvent(void*, esp_event_base_t, int32_t id, void*) {
+    // Bus unmount (unplug / host reset) ends passthrough.
+    if (id == ARDUINO_USB_STOPPED_EVENT && s_pt.load()) s_exit_req.store(true);
+}
+
+void pump() {
+    bridge::PtRing& to_rx = bridge::ptToReceiver();
+    bridge::PtRing& from_rx = bridge::ptFromReceiver();
+    uint8_t buf[256];
+    // USB -> receiver
+    size_t room = to_rx.freeSpace();
+    int avail = Serial.available();
+    if (avail > 0 && room > 0) {
+        size_t n = (size_t)avail < sizeof(buf) ? (size_t)avail : sizeof(buf);
+        if (n > room) n = room;
+        n = Serial.read(buf, n);
+        to_rx.pushSome(buf, n);
+    }
+    // receiver -> USB
+    size_t pending = from_rx.available();
+    if (pending && tud_ready()) {
+        xSemaphoreTake(s_tx_mtx, portMAX_DELAY);
+        uint32_t w = tud_cdc_n_write_available(0);
+        if (w > 0) {
+            size_t n = pending < sizeof(buf) ? pending : sizeof(buf);
+            if (n > w) n = w;
+            n = from_rx.popSome(buf, n);
+            tud_cdc_n_write(0, buf, n);
+        }
+        tud_cdc_n_write_flush(0);
+        xSemaphoreGive(s_tx_mtx);
+    }
+}
+
+void task(void*) {
+    for (;;) {
+        if (s_exit_req.load()) {
+            delay(20);
+            esp_restart();  // clean state after passthrough
+        }
+        if (s_pt.load()) {
+            pump();
+            vTaskDelay(1);
+            continue;
+        }
+        int n = 0;
+        while (Serial.available() > 0 && n++ < 256) {
+            s_cli.feed((uint8_t)Serial.read());
+            if (s_cli.passthroughStarted()) break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+}
+
+}  // namespace
+
+void begin() {
+    s_tx_mtx = xSemaphoreCreateMutex();
+    Serial.setRxBufferSize(4096);
+    Serial.setTxTimeoutMs(20);
+    Serial.onEvent(ARDUINO_USB_CDC_LINE_CODING_EVENT, onCdcEvent);
+    USB.onEvent(ARDUINO_USB_STOPPED_EVENT, onUsbEvent);
+    xTaskCreatePinnedToCore(task, "usb", 6144, nullptr, 10, nullptr, 0);
+}
+
+void log(const char* fmt, ...) {
+    if (!s_log.load() || s_pt.load()) return;
+    char b[192];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(b, sizeof(b) - 2, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int)sizeof(b) - 3) n = sizeof(b) - 3;
+    b[n++] = '\r';
+    b[n++] = '\n';
+    writeAll(b, (size_t)n);
+}
+
+bool logEnabled() { return s_log.load(); }
+bool passthroughActive() { return s_pt.load(); }
+void requestPassthroughExit() { s_exit_req.store(true); }
+
+}  // namespace usb
+}  // namespace htb

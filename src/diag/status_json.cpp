@@ -1,0 +1,241 @@
+#include "diag/status_json.h"
+
+#include "bridge/bridge_core.h"
+#include "config/config_manager.h"
+#include "diag/latency_hist.h"
+#include "diag/supervisor.h"
+#include "net/wifi_mgr.h"
+#include "proto/crsf.h"
+#include "usb/usb_mgr.h"
+#include "version.h"
+
+namespace htb {
+namespace status {
+
+namespace {
+
+struct Rates {
+    float rc_fps = 0, sbus_fps = 0, rx_bps = 0, fc_bps = 0, tlm_fps = 0, loops = 0;
+};
+
+portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+Rates s_rates;
+LiveSnapshot s_prev;
+uint32_t s_prev_ms = 0;
+bool s_have_prev = false;
+
+Rates rates() {
+    portENTER_CRITICAL(&s_mux);
+    Rates r = s_rates;
+    portEXIT_CRITICAL(&s_mux);
+    return r;
+}
+
+const char* axisStateName(uint8_t s) {
+    switch (s) {
+        case AXIS_STATE_LIVE: return "live";
+        case AXIS_STATE_PARKED: return "parked";
+        case AXIS_STATE_SBUS_LOST: return "sbus-lost";
+        case AXIS_STATE_DISABLED: return "disabled";
+        default: return "no-target";
+    }
+}
+
+int us(uint16_t raw) { return (int)(crsf::rawToUs(raw) + 0.5f); }
+
+void dirJson(JsonObject o, const DirStats& d, float bps) {
+    o["bytes"] = d.bytes;
+    o["frames"] = d.frames_ok;
+    o["crc"] = d.crc_errors;
+    o["ovr"] = d.uart_overrun;
+    o["fe"] = d.uart_frame_err;
+    o["pe"] = d.uart_parity_err;
+    o["drops"] = d.tx_drops;
+    o["bps"] = (int)bps;
+    JsonObject t = o["types"].to<JsonObject>();
+    for (int i = 0; i < kNumTrackedTypes; i++)
+        if (d.type_counts[i]) t[frameTypeName(kTrackedTypes[i])] = d.type_counts[i];
+    if (d.other_types) t["OTHER"] = d.other_types;
+}
+
+float cyclesToUs(uint64_t c) { return (float)c / (float)getCpuFrequencyMhz(); }
+
+}  // namespace
+
+void tickRates() {
+    LiveSnapshot s;
+    if (!bridge::readSnapshot(s)) return;
+    uint32_t now = millis();
+    if (s_have_prev && now != s_prev_ms) {
+        float dt = (now - s_prev_ms) / 1000.0f;
+        Rates r;
+        int rc = trackedTypeIndex(crsf::TYPE_RC_CHANNELS_PACKED);
+        r.rc_fps = (s.rx2fc.type_counts[rc] - s_prev.rx2fc.type_counts[rc]) / dt;
+        r.sbus_fps = (s.sbus_frames - s_prev.sbus_frames) / dt;
+        r.rx_bps = (s.rx2fc.bytes - s_prev.rx2fc.bytes) / dt;
+        r.fc_bps = (s.fc2rx.bytes - s_prev.fc2rx.bytes) / dt;
+        r.tlm_fps = (s.fc2rx.frames_ok - s_prev.fc2rx.frames_ok) / dt;
+        r.loops = (s.loop_iterations - s_prev.loop_iterations) / dt;
+        portENTER_CRITICAL(&s_mux);
+        s_rates = r;
+        portEXIT_CRITICAL(&s_mux);
+    }
+    s_prev = s;
+    s_prev_ms = now;
+    s_have_prev = true;
+}
+
+size_t buildJson(char* buf, size_t cap) {
+    LiveSnapshot s;
+    if (!bridge::readSnapshot(s)) return 0;
+    Rates r = rates();
+    Config cfg = cfgmgr::current();
+    JsonDocument d;
+
+    d["t"] = s.uptime_ms;
+    JsonArray a;
+    a = d["rc_in"].to<JsonArray>();
+    for (int i = 0; i < 16; i++) a.add(us(s.rc_in[i]));
+    a = d["rc_out"].to<JsonArray>();
+    for (int i = 0; i < 16; i++) a.add(us(s.rc_out[i]));
+    a = d["sbus"].to<JsonArray>();
+    for (int i = 0; i < 16; i++) a.add(us(s.sbus[i]));
+    a = d["targets"].to<JsonArray>();
+    for (int i = 0; i < kNumAxes; i++) a.add(cfg.ht_enabled ? cfg.axis[i].target_crsf_ch : 0);
+    a = d["sources"].to<JsonArray>();
+    for (int i = 0; i < kNumAxes; i++) a.add(cfg.axis[i].source_sbus_ch);
+
+    JsonObject link = d["link"].to<JsonObject>();
+    link["up"] = (bool)s.link_up;
+    link["fps"] = (int)(r.rc_fps + 0.5f);
+    link["age_ms"] = s.rc_last_age_ms == 0xFFFFFFFFu ? -1 : (long)s.rc_last_age_ms;
+
+    JsonObject sb = d["sbus_st"].to<JsonObject>();
+    sb["fps"] = (int)(r.sbus_fps + 0.5f);
+    sb["frames"] = s.sbus_frames;
+    sb["flags"] = s.sbus_flags;
+    sb["lost_flags"] = s.sbus_frame_lost_flags;
+    sb["failsafe_flags"] = s.sbus_failsafe_flags;
+    sb["age_ms"] = s.sbus_last_age_ms == 0xFFFFFFFFu ? -1 : (long)s.sbus_last_age_ms;
+    sb["resyncs"] = s.sbus_resyncs;
+    sb["fe"] = s.sbus_uart_frame_err;
+    sb["pe"] = s.sbus_uart_parity_err;
+    sb["ovr"] = s.sbus_uart_overrun;
+
+    d["armed"] = (bool)s.armed;
+    d["armed_sw"] = (bool)s.armed_switch;
+    d["armed_latched"] = supervisor::armedLatched();
+    d["fm"] = s.flight_mode;
+    d["fm_armed"] = (bool)s.fm_armed_hint;
+    d["fm_fresh"] = s.fm_age_ms != 0xFFFFFFFFu;
+
+    JsonArray ax = d["axes"].to<JsonArray>();
+    for (int i = 0; i < kNumAxes; i++) {
+        JsonObject o = ax.add<JsonObject>();
+        o["state"] = axisStateName(s.axis[i].state);
+        o["out"] = s.axis[i].out_us;
+        o["live"] = s.axis[i].live_us;
+        o["in"] = s.axis[i].in_us;
+        o["blend"] = s.axis[i].blend_pct;
+        o["rc"] = roundf(s.axis[i].n_rc * 1000.0f) / 1000.0f;
+    }
+    JsonObject sw = d["sw"].to<JsonObject>();
+    sw["recenter"] = (bool)s.sw_recenter_active;
+    sw["disable"] = (bool)s.sw_disable_active;
+
+    JsonObject pt = d["pt"].to<JsonObject>();
+    pt["active"] = (bool)s.passthrough;
+    pt["baud"] = s.pt_baud;
+    pt["to_rx"] = s.pt_bytes_to_rx;
+    pt["from_rx"] = s.pt_bytes_from_rx;
+
+    JsonObject dirs = d["dirs"].to<JsonObject>();
+    dirJson(dirs["rx2fc"].to<JsonObject>(), s.rx2fc, r.rx_bps);
+    dirJson(dirs["fc2rx"].to<JsonObject>(), s.fc2rx, r.fc_bps);
+
+    JsonObject lat = d["lat"].to<JsonObject>();
+    const LatencyStats& L = s.latency;
+    lat["mode"] = s.bridge_mode ? "store_forward" : "cut_through";
+    lat["n"] = L.count;
+    if (L.count) {
+        uint64_t sum = ((uint64_t)L.sum_hi << 32) | L.sum_lo;
+        uint64_t wsum = ((uint64_t)L.worst_sum_hi << 32) | L.worst_sum_lo;
+        lat["min"] = roundf(cyclesToUs(L.min_cyc) * 100) / 100;
+        lat["avg"] = roundf(cyclesToUs(sum / L.count) * 100) / 100;
+        lat["max"] = roundf(cyclesToUs(L.max_cyc) * 100) / 100;
+        lat["p99"] = roundf(latencyPercentileUs(bridge::latencyHist().bucket, kLatBuckets + 1, 0.99f,
+                                                (float)getCpuFrequencyMhz()) * 100) / 100;
+        lat["worst_avg"] = roundf(cyclesToUs(wsum / L.count) * 10) / 10;
+        lat["worst_max"] = roundf(cyclesToUs(L.worst_max_cyc) * 10) / 10;
+    }
+
+    JsonObject bn = d["baud_neg"].to<JsonObject>();
+    bn["proposals"] = s.baud_proposals;
+    bn["proposed"] = s.baud_proposed;
+    bn["responses"] = s.baud_fc_responses;
+    bn["accepted"] = (bool)s.baud_fc_accepted;
+
+    JsonObject w = d["wifi"].to<JsonObject>();
+    w["on"] = wifi::isOn();
+    w["forced_s"] = wifi::forcedRemainingMs() / 1000;
+    w["clients"] = wifi::clientCount();
+    w["ssid"] = wifi::ssid();
+
+    JsonObject sys = d["sys"].to<JsonObject>();
+    sys["fw"] = HTB_FW_VERSION;
+    sys["boot_to_bridge_us"] = s.boot_to_bridge_us;
+    sys["heap"] = ESP.getFreeHeap();
+    sys["dirty"] = cfgmgr::dirty();
+    sys["loops_per_s"] = (long)r.loops;
+    sys["max_stall_ms"] = supervisor::maxObservedStallMs();
+    sys["ht"] = (bool)s.ht_enabled;
+    store::LoadResult lr = cfgmgr::loadResult();
+    sys["cfg_load"] = lr == store::LoadResult::Loaded ? "nvs" : (lr == store::LoadResult::Defaults ? "defaults" : "corrupt-defaults");
+
+    if (measureJson(d) + 1 > cap) return 0;
+    return serializeJson(d, buf, cap);
+}
+
+void buildText(String& o) {
+    LiveSnapshot s;
+    if (!bridge::readSnapshot(s)) {
+        o = "status unavailable\r\n";
+        return;
+    }
+    Rates r = rates();
+    char b[160];
+    o = "";
+    snprintf(b, sizeof(b), "HT-Bridge %s  uptime %lu ms  boot->bridge %lu us\r\n", HTB_FW_VERSION,
+             (unsigned long)s.uptime_ms, (unsigned long)s.boot_to_bridge_us);
+    o += b;
+    snprintf(b, sizeof(b), "ELRS link: %s  %.0f fps   SBUS: %.0f fps flags=0x%02X   armed: %s (switch %s, FM '%s')\r\n",
+             s.link_up ? "UP" : "down", r.rc_fps, r.sbus_fps, s.sbus_flags, s.armed ? "YES" : "no",
+             s.armed_switch ? "on" : "off", s.flight_mode);
+    o += b;
+    static const char* names[] = {"pitch", "yaw", "roll"};
+    for (int i = 0; i < kNumAxes; i++) {
+        snprintf(b, sizeof(b), "  %-5s %-9s out %4u us (live %4u, blend %u%%)\r\n", names[i],
+                 axisStateName(s.axis[i].state), s.axis[i].out_us, s.axis[i].live_us, s.axis[i].blend_pct);
+        o += b;
+    }
+    snprintf(b, sizeof(b), "RX->FC: %lu B, %lu frames, %lu crc err, %lu ovr | FC->RX: %lu B, %lu frames, %lu crc err\r\n",
+             (unsigned long)s.rx2fc.bytes, (unsigned long)s.rx2fc.frames_ok, (unsigned long)s.rx2fc.crc_errors,
+             (unsigned long)s.rx2fc.uart_overrun, (unsigned long)s.fc2rx.bytes, (unsigned long)s.fc2rx.frames_ok,
+             (unsigned long)s.fc2rx.crc_errors);
+    o += b;
+    if (s.latency.count) {
+        uint64_t sum = ((uint64_t)s.latency.sum_hi << 32) | s.latency.sum_lo;
+        snprintf(b, sizeof(b), "Added latency (%s): min %.2f avg %.2f max %.2f us over %lu RC frames\r\n",
+                 s.bridge_mode ? "store-forward" : "cut-through", cyclesToUs(s.latency.min_cyc),
+                 cyclesToUs(sum / s.latency.count), cyclesToUs(s.latency.max_cyc), (unsigned long)s.latency.count);
+        o += b;
+    }
+    snprintf(b, sizeof(b), "Wi-Fi: %s  passthrough: %s  config: %s\r\n", wifi::isOn() ? "on" : "off",
+             s.passthrough ? "ACTIVE" : "off", cfgmgr::dirty() ? "unsaved changes" : "saved");
+    o += b;
+    if (s.baud_proposals)
+        o += "WARNING: CRSF baud negotiation seen; disable it on the FC (crsf_use_negotiated_baud = OFF)\r\n";
+}
+
+}  // namespace status
+}  // namespace htb

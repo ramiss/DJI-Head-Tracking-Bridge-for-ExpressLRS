@@ -1,0 +1,650 @@
+// Core-1 bridge loop.
+//
+// One task pinned to core 1 at max priority busy-polls the three UART FIFOs
+// through the low-level HAL. No IDF UART driver/ISR is installed for these
+// ports. No heap, no logging, no blocking calls on this path; the loop and
+// everything it calls is IRAM/DRAM resident (HTB_IRAM / HTB_DRAM).
+//
+// NOTE (documented in README/BENCH_TEST): an SPI-flash write on core 0 (NVS
+// save, OTA, PHY calibration data at Wi-Fi start) makes ESP-IDF park core 1 in
+// an IRAM spin loop for the duration of the flash operation, regardless of
+// IRAM placement. Saves and OTA are therefore only allowed while disarmed.
+#include "bridge/bridge_core.h"
+
+#include <Arduino.h>
+#include <atomic>
+
+#include "board_pins.h"
+#include "bridge/crsf_engine.h"
+#include "bridge/frame_observer.h"
+#include "diag/seqlock.h"
+#include "driver/uart.h"
+#include "esp_cpu.h"
+#include "esp_timer.h"
+#include "hal/uart_ll.h"
+#include "ht/arm_state.h"
+#include "ht/ht_processor.h"
+#include "proto/crsf.h"
+#include "proto/sbus.h"
+
+namespace htb {
+namespace bridge {
+
+namespace {
+
+// ---------------------------------------------------------------------------
+// Hardware handles
+uart_dev_t* const U_RX = UART_LL_GET_HW(UART_NUM_RX_SIDE);  // ELRS receiver
+uart_dev_t* const U_FC = UART_LL_GET_HW(UART_NUM_FC_SIDE);  // flight controller
+uart_dev_t* const U_SB = UART_LL_GET_HW(UART_NUM_SBUS);     // SBUS in
+
+constexpr uint32_t kUartErrMask = UART_INTR_RXFIFO_OVF | UART_INTR_FRAM_ERR | UART_INTR_PARITY_ERR;
+
+// ---------------------------------------------------------------------------
+// Cross-core shared state (internal RAM .bss)
+Config g_cfg_buf[2];
+std::atomic<uint32_t> g_pub_gen{0};
+std::atomic<uint32_t> g_pub_idx{0};
+std::atomic<uint32_t> g_ack_gen{0};
+
+std::atomic<uint32_t> g_req_recenter{0};
+std::atomic<uint32_t> g_req_clear{0};
+std::atomic<uint32_t> g_req_reset{0};
+
+std::atomic<uint32_t> g_pt_req{0};
+std::atomic<uint32_t> g_pt_req_baud{0};
+std::atomic<uint32_t> g_pt_baud{0};
+std::atomic<uint32_t> g_pt_baud_gen{0};
+std::atomic<uint32_t> g_pt_active{0};
+
+std::atomic<uint32_t> g_heartbeat{0};
+std::atomic<uint32_t> g_started{0};
+
+SeqLock<LiveSnapshot> g_snap;
+LatencyHist g_hist;
+PtRing g_pt_to_rx;
+PtRing g_pt_from_rx;
+
+// ---------------------------------------------------------------------------
+// Core-1 private state (internal RAM .bss)
+struct TxQueue {
+    static constexpr uint32_t N = 512;
+    uint8_t b[N];
+    uint32_t h = 0, t = 0;
+    HTB_IRAM bool empty() const { return h == t; }
+};
+
+struct Core1 {
+    const Config* cfg = nullptr;
+    uint32_t cfg_gen = 0;
+    uint32_t applied_baud = 0;
+    int applied_sbus_fast = -1;
+
+    RcPatchEngine eng;
+    CrsfFramer tlm;
+    SbusParser sbus;
+    HtProcessor ht;
+    ArmTracker arm;
+    crsf::PatchTable patch;
+    BaudNegotiation bn;
+
+    TxQueue q_fc;  // -> FC (RC)
+    TxQueue q_rx;  // -> receiver (telemetry)
+
+    // time
+    uint32_t cpu_mhz = 240;
+    uint32_t last_cc = 0;
+    uint32_t cc_acc = 0;
+    uint32_t us_acc = 0;
+    uint32_t now_us = 0;
+    uint32_t now_ms = 0;
+
+    // gap detection
+    uint32_t rx_last_us = 0, fc_last_us = 0, sb_last_us = 0;
+    uint32_t crsf_gap_us = 200;
+    uint32_t sbus_gap_us = 500;
+    bool sb_gap = false;
+
+    // latency
+    uint32_t frame_t0 = 0;
+    uint32_t ct_worst = 0;
+    uint64_t lat_sum = 0;
+    uint64_t worst_sum = 0;
+
+    uint16_t rc_in[16] = {0};
+    uint32_t last_sbus_frame_us = 0;
+    bool sbus_any = false;
+
+    // periodic
+    uint32_t last_ht_us = 0;
+    uint32_t last_pub_us = 0;
+    uint32_t err_div = 0;
+
+    // command generations seen
+    uint32_t seen_recenter = 0, seen_clear = 0, seen_reset = 0, seen_pt = 0, seen_pt_baud = 0;
+    bool pt = false;
+
+    LiveSnapshot work;
+};
+
+Core1 c1;
+
+// ---------------------------------------------------------------------------
+static inline HTB_IRAM uint32_t cc() { return (uint32_t)esp_cpu_get_cycle_count(); }
+
+static inline HTB_IRAM void tick() {
+    uint32_t c = cc();
+    c1.cc_acc += c - c1.last_cc;
+    c1.last_cc = c;
+    if (c1.cc_acc >= c1.cpu_mhz) {
+        uint32_t us = c1.cc_acc / c1.cpu_mhz;
+        c1.cc_acc -= us * c1.cpu_mhz;
+        c1.now_us += us;
+        c1.us_acc += us;
+        if (c1.us_acc >= 1000) {
+            uint32_t ms = c1.us_acc / 1000;
+            c1.us_acc -= ms * 1000;
+            c1.now_ms += ms;
+        }
+    }
+}
+
+static HTB_IRAM void qPush(TxQueue& q, const uint8_t* d, uint32_t n, uint32_t& drops) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (q.h - q.t >= TxQueue::N) {
+            drops += n - i;
+            return;
+        }
+        q.b[q.h++ & (TxQueue::N - 1)] = d[i];
+    }
+}
+
+static HTB_IRAM void qDrain(uart_dev_t* hw, TxQueue& q) {
+    while (!q.empty()) {
+        uint32_t room = uart_ll_get_txfifo_len(hw);
+        if (room == 0) return;
+        uint8_t tmp[32];
+        uint32_t n = 0;
+        while (n < room && n < sizeof(tmp) && !q.empty()) tmp[n++] = q.b[q.t++ & (TxQueue::N - 1)];
+        uart_ll_write_txfifo(hw, tmp, n);
+    }
+}
+
+// Write bytes to a UART, keeping order with anything already queued.
+static HTB_IRAM void writeOut(uart_dev_t* hw, TxQueue& q, const uint8_t* d, uint32_t n, uint32_t& drops) {
+    if (n == 0) return;
+    if (q.empty()) {
+        uint32_t room = uart_ll_get_txfifo_len(hw);
+        uint32_t k = n < room ? n : room;
+        if (k) uart_ll_write_txfifo(hw, d, k);
+        d += k;
+        n -= k;
+    }
+    if (n) qPush(q, d, n, drops);
+}
+
+// ---------------------------------------------------------------------------
+static void uartSetup(uart_port_t num, int tx, int rx, uint32_t baud, uart_parity_t parity,
+                      uart_stop_bits_t stop, bool invert_rx) {
+    uart_config_t c = {};
+    c.baud_rate = (int)baud;
+    c.data_bits = UART_DATA_8_BITS;
+    c.parity = parity;
+    c.stop_bits = stop;
+    c.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    c.rx_flow_ctrl_thresh = 0;
+    c.source_clk = UART_SCLK_DEFAULT;
+    uart_param_config(num, &c);
+    uart_set_pin(num, tx, rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    uart_set_line_inverse(num, invert_rx ? UART_SIGNAL_RXD_INV : 0);
+    uart_dev_t* hw = UART_LL_GET_HW(num);
+    uart_ll_disable_intr_mask(hw, UART_LL_INTR_MASK);
+    uart_ll_clr_intsts_mask(hw, UART_LL_INTR_MASK);
+    uart_ll_rxfifo_rst(hw);
+    uart_ll_txfifo_rst(hw);
+}
+
+static uint32_t sbusBaud(bool fast) { return fast ? 200000 : 100000; }
+
+// Called only between frames.
+static void applyUartConfig(const Config& c) {
+    if (c.crsf_baud != c1.applied_baud && !c1.pt) {
+        uart_set_baudrate((uart_port_t)UART_NUM_RX_SIDE, c.crsf_baud);
+        uart_set_baudrate((uart_port_t)UART_NUM_FC_SIDE, c.crsf_baud);
+        c1.applied_baud = c.crsf_baud;
+        c1.q_fc.h = c1.q_fc.t = 0;
+        c1.q_rx.h = c1.q_rx.t = 0;
+    }
+    int fast = c.sbus_fast ? 1 : 0;
+    if (fast != c1.applied_sbus_fast) {
+        uart_set_baudrate((uart_port_t)UART_NUM_SBUS, sbusBaud(c.sbus_fast));
+        c1.applied_sbus_fast = fast;
+        c1.sbus.reset();
+    }
+    // Inter-frame gap thresholds: ~8 byte times (min 50 us) for CRSF, a few
+    // byte times for SBUS (frames are >= 4 ms apart).
+    uint32_t byte_us = 10u * 1000000u / c.crsf_baud + 1;
+    c1.crsf_gap_us = byte_us * 8 < 50 ? 50 : byte_us * 8;
+    c1.sbus_gap_us = c.sbus_fast ? 300 : 500;
+}
+
+static HTB_IRAM void adoptConfigIfIdle() {
+    uint32_t gen = g_pub_gen.load(std::memory_order_acquire);
+    if (gen == c1.cfg_gen) return;
+    if (!c1.eng.idle() || !c1.tlm.idle()) return;  // only between frames
+    uint32_t idx = g_pub_idx.load(std::memory_order_relaxed);
+    c1.cfg = &g_cfg_buf[idx];
+    c1.ht.setConfig(c1.cfg);
+    c1.eng.setMode(c1.cfg->bridge_mode == BridgeMode::StoreForward ? EngineMode::StoreForward
+                                                                     : EngineMode::CutThrough);
+    applyUartConfig(*c1.cfg);
+    c1.cfg_gen = gen;
+    c1.work.cfg_generation = gen;
+    c1.work.bridge_mode = (uint8_t)c1.cfg->bridge_mode;
+    c1.work.ht_enabled = c1.cfg->ht_enabled ? 1 : 0;
+    g_ack_gen.store(gen, std::memory_order_release);
+}
+
+// ---------------------------------------------------------------------------
+static HTB_IRAM void htRefresh() {
+    c1.arm.update(c1.now_ms, c1.cfg->arm_use_fm_hint);
+    c1.ht.update(c1.now_us);
+    c1.ht.buildPatch(c1.patch);
+}
+
+static HTB_IRAM void onValidRcFrame() {
+    crsf::unpackChannels(c1.eng.lastRcIn(), c1.rc_in);
+    c1.ht.onRcFrame(c1.rc_in);
+    c1.arm.onRcFrame(switchActive(c1.cfg->sw_arm, c1.rc_in), c1.now_ms);
+    htRefresh();  // switch changes take effect for the next frame
+}
+
+static HTB_IRAM void rxToFc() {
+    uint32_t n = uart_ll_get_rxfifo_len(U_RX);
+    if (n == 0) {
+        if (!c1.eng.idle() && (c1.now_us - c1.rx_last_us) > c1.crsf_gap_us) {
+            uint8_t out[RcPatchEngine::kMaxOut];
+            int k = c1.eng.abort(out);  // store-and-forward flushes held bytes unmodified
+            writeOut(U_FC, c1.q_fc, out, (uint32_t)k, c1.work.rx2fc.tx_drops);
+        }
+        return;
+    }
+    uint8_t in[32];
+    if (n > sizeof(in)) n = sizeof(in);
+    uart_ll_read_rxfifo(U_RX, in, n);
+    const uint32_t t_read = cc();
+    c1.rx_last_us = c1.now_us;
+    c1.work.rx2fc.bytes += n;
+
+    const bool saf = c1.eng.mode() == EngineMode::StoreForward;
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t out[RcPatchEngine::kMaxOut];
+        RcPatchEngine::Result r = c1.eng.feed(in[i], out);
+        if (r.frame_started) {
+            c1.frame_t0 = t_read;
+            c1.ct_worst = 0;
+        }
+        writeOut(U_FC, c1.q_fc, out, r.n_out, c1.work.rx2fc.tx_drops);
+        const uint32_t t_w = cc();
+        if (!saf && r.n_out) {
+            uint32_t d = t_w - t_read;
+            if (d > c1.ct_worst) c1.ct_worst = d;
+        }
+        if (!r.frame_done) continue;
+
+        const CrsfFramer& f = c1.eng.framer();
+        countFrame(c1.work.rx2fc, f.frame(), r.crc_ok);
+        if (r.is_rc) {
+            // Added latency: input last (CRC) byte read -> corresponding output byte written.
+            uint32_t lat = t_w - t_read;
+            uint32_t worst = saf ? (t_w - c1.frame_t0) : c1.ct_worst;
+            LatencyStats& L = c1.work.latency;
+            L.count++;
+            if (L.count == 1 || lat < L.min_cyc) L.min_cyc = lat;
+            if (lat > L.max_cyc) L.max_cyc = lat;
+            if (worst > L.worst_max_cyc) L.worst_max_cyc = worst;
+            c1.lat_sum += lat;
+            c1.worst_sum += worst;
+            g_hist.add(lat);
+            if (r.crc_ok) onValidRcFrame();
+        } else if (r.crc_ok && f.type() == crsf::TYPE_COMMAND) {
+            observeBaudNegotiation(c1.bn, f.frame(), f.frameSize());
+        }
+    }
+}
+
+static HTB_IRAM void fcToRx() {
+    uint32_t n = uart_ll_get_rxfifo_len(U_FC);
+    if (n == 0) {
+        if (!c1.tlm.idle() && (c1.now_us - c1.fc_last_us) > c1.crsf_gap_us) c1.tlm.reset();
+        return;
+    }
+    uint8_t in[32];
+    if (n > sizeof(in)) n = sizeof(in);
+    uart_ll_read_rxfifo(U_FC, in, n);
+    // Telemetry is a pure byte pipe: forward first, then observe.
+    writeOut(U_RX, c1.q_rx, in, n, c1.work.fc2rx.tx_drops);
+    c1.fc_last_us = c1.now_us;
+    c1.work.fc2rx.bytes += n;
+    for (uint32_t i = 0; i < n; i++) {
+        CrsfFramer::Event e = c1.tlm.feed(in[i]);
+        if (!e.completed) continue;
+        countFrame(c1.work.fc2rx, c1.tlm.frame(), e.crc_ok);
+        if (!e.crc_ok) continue;
+        if (c1.tlm.type() == crsf::TYPE_FLIGHT_MODE) {
+            if (extractFlightMode(c1.tlm.frame(), c1.tlm.frameSize(), c1.work.flight_mode,
+                                  sizeof(c1.work.flight_mode)))
+                c1.arm.onFlightMode(c1.work.flight_mode, c1.now_ms);
+        } else if (c1.tlm.type() == crsf::TYPE_COMMAND) {
+            observeBaudNegotiation(c1.bn, c1.tlm.frame(), c1.tlm.frameSize());
+        }
+    }
+}
+
+static HTB_IRAM void sbusIn() {
+    uint32_t n = uart_ll_get_rxfifo_len(U_SB);
+    if (n == 0) {
+        if ((c1.now_us - c1.sb_last_us) > c1.sbus_gap_us) c1.sb_gap = true;
+        return;
+    }
+    uint8_t in[32];
+    if (n > sizeof(in)) n = sizeof(in);
+    uart_ll_read_rxfifo(U_SB, in, n);
+    c1.sb_last_us = c1.now_us;
+    for (uint32_t i = 0; i < n; i++) {
+        bool gap = c1.sb_gap;
+        c1.sb_gap = false;
+        if (!c1.sbus.feed(in[i], gap)) continue;
+        const SbusFrame& f = c1.sbus.frame();
+        if (f.flags & sbus::FLAG_FRAME_LOST) c1.work.sbus_frame_lost_flags++;
+        if (f.flags & sbus::FLAG_FAILSAFE) c1.work.sbus_failsafe_flags++;
+        c1.work.sbus_flags = f.flags;
+        c1.last_sbus_frame_us = c1.now_us;
+        c1.sbus_any = true;
+        c1.ht.onSbusFrame(f, c1.now_us);
+        htRefresh();
+    }
+}
+
+static HTB_IRAM void checkUartErrors() {
+    uint32_t r;
+    r = uart_ll_get_intraw_mask(U_RX) & kUartErrMask;
+    if (r) {
+        if (r & UART_INTR_RXFIFO_OVF) c1.work.rx2fc.uart_overrun++;
+        if (r & UART_INTR_FRAM_ERR) c1.work.rx2fc.uart_frame_err++;
+        if (r & UART_INTR_PARITY_ERR) c1.work.rx2fc.uart_parity_err++;
+        uart_ll_clr_intsts_mask(U_RX, r);
+    }
+    r = uart_ll_get_intraw_mask(U_FC) & kUartErrMask;
+    if (r) {
+        if (r & UART_INTR_RXFIFO_OVF) c1.work.fc2rx.uart_overrun++;
+        if (r & UART_INTR_FRAM_ERR) c1.work.fc2rx.uart_frame_err++;
+        if (r & UART_INTR_PARITY_ERR) c1.work.fc2rx.uart_parity_err++;
+        uart_ll_clr_intsts_mask(U_FC, r);
+    }
+    r = uart_ll_get_intraw_mask(U_SB) & kUartErrMask;
+    if (r) {
+        if (r & UART_INTR_RXFIFO_OVF) c1.work.sbus_uart_overrun++;
+        if (r & UART_INTR_FRAM_ERR) c1.work.sbus_uart_frame_err++;
+        if (r & UART_INTR_PARITY_ERR) c1.work.sbus_uart_parity_err++;
+        uart_ll_clr_intsts_mask(U_SB, r);
+    }
+}
+
+static HTB_IRAM void resetStats() {
+    LiveSnapshot& w = c1.work;
+    volatile uint32_t* p;
+    p = (volatile uint32_t*)&w.rx2fc;
+    for (size_t i = 0; i < sizeof(DirStats) / 4; i++) p[i] = 0;
+    p = (volatile uint32_t*)&w.fc2rx;
+    for (size_t i = 0; i < sizeof(DirStats) / 4; i++) p[i] = 0;
+    p = (volatile uint32_t*)&w.latency;
+    for (size_t i = 0; i < sizeof(LatencyStats) / 4; i++) p[i] = 0;
+    for (int i = 0; i <= kLatBuckets; i++) g_hist.bucket[i] = 0;
+    c1.lat_sum = 0;
+    c1.worst_sum = 0;
+    w.sbus_frame_lost_flags = w.sbus_failsafe_flags = 0;
+    w.sbus_uart_frame_err = w.sbus_uart_parity_err = w.sbus_uart_overrun = 0;
+    w.pt_bytes_to_rx = w.pt_bytes_from_rx = 0;
+}
+
+static HTB_IRAM void handleCommands() {
+    uint32_t v = g_req_recenter.load(std::memory_order_acquire);
+    if (v != c1.seen_recenter) {
+        c1.seen_recenter = v;
+        c1.ht.requestRecenter();
+    }
+    v = g_req_clear.load(std::memory_order_acquire);
+    if (v != c1.seen_clear) {
+        c1.seen_clear = v;
+        c1.ht.clearRecenter();
+    }
+    v = g_req_reset.load(std::memory_order_acquire);
+    if (v != c1.seen_reset) {
+        c1.seen_reset = v;
+        resetStats();
+    }
+}
+
+static HTB_IRAM void publish() {
+    LiveSnapshot& w = c1.work;
+    w.publish_count++;
+    w.uptime_ms = c1.now_ms;
+    crsf::unpackChannels(c1.eng.lastRcIn(), w.rc_in);
+    crsf::unpackChannels(c1.eng.lastRcOut(), w.rc_out);
+    const uint16_t* s = c1.ht.sbusRaw();
+    for (int i = 0; i < 16; i++) w.sbus[i] = s[i];
+    w.rc_frames_valid = w.rx2fc.type_counts[trackedTypeIndex(crsf::TYPE_RC_CHANNELS_PACKED)];
+    w.rc_last_age_ms = c1.arm.everLinked() ? c1.now_ms - c1.arm.lastRcMs() : 0xFFFFFFFFu;
+    w.sbus_frames = c1.sbus.frames;
+    w.sbus_resyncs = c1.sbus.resyncs + c1.sbus.gap_discards;
+    w.sbus_last_age_ms = c1.sbus_any ? (c1.now_us - c1.last_sbus_frame_us) / 1000u : 0xFFFFFFFFu;
+    w.link_up = c1.arm.linkUp();
+    w.armed = c1.arm.armed();
+    w.armed_switch = c1.arm.armedSwitch();
+    w.fm_armed_hint = c1.arm.fmFresh() && c1.arm.fmArmedHint();
+    w.fm_age_ms = c1.arm.fmFresh() ? c1.now_ms - c1.arm.lastFmMs() : 0xFFFFFFFFu;
+    w.sw_recenter_active = c1.ht.recenterSwitchActive();
+    w.sw_disable_active = c1.ht.disableActive();
+    w.passthrough = c1.pt;
+    for (int i = 0; i < kNumAxes; i++) c1.ht.axisLive(i, w.axis[i]);
+    w.latency.sum_lo = (uint32_t)c1.lat_sum;
+    w.latency.sum_hi = (uint32_t)(c1.lat_sum >> 32);
+    w.latency.worst_sum_lo = (uint32_t)c1.worst_sum;
+    w.latency.worst_sum_hi = (uint32_t)(c1.worst_sum >> 32);
+    w.baud_proposals = c1.bn.proposals;
+    w.baud_proposed = c1.bn.proposed_baud;
+    w.baud_fc_responses = c1.bn.responses;
+    w.baud_fc_accepted = c1.bn.last_accepted;
+    w.pt_baud = g_pt_baud.load(std::memory_order_relaxed);
+    g_snap.write(w);
+}
+
+// ---------------------------------------------------------------------------
+// Passthrough: USB CDC <-> UART1 byte pipe. The FC side goes silent.
+static HTB_IRAM void enterPassthroughNow() {
+    c1.pt = true;
+    uint8_t dummy[RcPatchEngine::kMaxOut];
+    c1.eng.abort(dummy);  // discard (FC side is going silent anyway)
+    c1.tlm.reset();
+    c1.q_fc.h = c1.q_fc.t = 0;
+    c1.q_rx.h = c1.q_rx.t = 0;
+    uint32_t baud = g_pt_req_baud.load(std::memory_order_acquire);
+    uart_set_baudrate((uart_port_t)UART_NUM_RX_SIDE, baud);
+    g_pt_baud.store(baud, std::memory_order_relaxed);
+    c1.seen_pt_baud = g_pt_baud_gen.load(std::memory_order_acquire);
+    uart_ll_rxfifo_rst(U_RX);
+    g_pt_active.store(1, std::memory_order_release);
+}
+
+static HTB_IRAM void passthroughStep() {
+    // Baud follows the host's CDC line coding.
+    uint32_t bg = g_pt_baud_gen.load(std::memory_order_acquire);
+    if (bg != c1.seen_pt_baud) {
+        c1.seen_pt_baud = bg;
+        // Let bytes queued at the old baud leave the wire first (bounded wait).
+        uint32_t t0 = cc();
+        while ((uart_ll_get_txfifo_len(U_RX) < UART_LL_FIFO_DEF_LEN || !uart_ll_is_tx_idle(U_RX)) &&
+               (cc() - t0) < c1.cpu_mhz * 5000u) {
+        }
+        uint32_t baud = g_pt_req_baud.load(std::memory_order_acquire);
+        uart_set_baudrate((uart_port_t)UART_NUM_RX_SIDE, baud);
+        g_pt_baud.store(baud, std::memory_order_relaxed);
+    }
+
+    // RX -> USB
+    uint32_t n = uart_ll_get_rxfifo_len(U_RX);
+    if (n) {
+        uint8_t in[64];
+        if (n > sizeof(in)) n = sizeof(in);
+        uart_ll_read_rxfifo(U_RX, in, n);
+        size_t k = g_pt_from_rx.pushSome(in, n);
+        c1.work.pt_bytes_from_rx += k;
+        c1.work.rx2fc.tx_drops += n - k;
+    }
+    // USB -> RX
+    uint32_t room = uart_ll_get_txfifo_len(U_RX);
+    if (room) {
+        uint8_t out[64];
+        if (room > sizeof(out)) room = sizeof(out);
+        size_t k = g_pt_to_rx.popSome(out, room);
+        if (k) {
+            uart_ll_write_txfifo(U_RX, out, k);
+            c1.work.pt_bytes_to_rx += k;
+        }
+    }
+    // FC side: discard anything the FC sends; we transmit nothing to it.
+    n = uart_ll_get_rxfifo_len(U_FC);
+    if (n) {
+        uint8_t junk[32];
+        if (n > sizeof(junk)) n = sizeof(junk);
+        uart_ll_read_rxfifo(U_FC, junk, n);
+    }
+}
+
+// ---------------------------------------------------------------------------
+static void HTB_IRAM bridgeTask(void*) {
+    c1.work.boot_to_bridge_us = (uint32_t)esp_timer_get_time();
+    c1.last_cc = cc();
+    c1.eng.setPatchSource(&c1.patch);
+    crsf::patchClear(c1.patch);
+    while (c1.cfg == nullptr) adoptConfigIfIdle();
+    g_started.store(1, std::memory_order_release);
+
+    uint32_t iter = 0;
+    for (;;) {
+        g_heartbeat.store(++iter, std::memory_order_relaxed);
+        tick();
+        adoptConfigIfIdle();
+
+        if (!c1.pt && g_pt_req.load(std::memory_order_acquire) != c1.seen_pt) {
+            c1.seen_pt = g_pt_req.load(std::memory_order_acquire);
+            enterPassthroughNow();
+        }
+
+        if (c1.pt) {
+            passthroughStep();
+        } else {
+            rxToFc();
+            qDrain(U_FC, c1.q_fc);
+            fcToRx();
+            qDrain(U_RX, c1.q_rx);
+        }
+        sbusIn();
+
+        if ((++c1.err_div & 63) == 0) checkUartErrors();
+
+        if ((c1.now_us - c1.last_ht_us) >= 1000) {
+            c1.last_ht_us = c1.now_us;
+            handleCommands();
+            htRefresh();
+        }
+        if ((c1.now_us - c1.last_pub_us) >= 10000) {
+            c1.last_pub_us = c1.now_us;
+            c1.work.loop_iterations = iter;
+            publish();
+        }
+    }
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Public API
+void start(const Config& initial) {
+    c1.cpu_mhz = getCpuFrequencyMhz();
+    g_cfg_buf[0] = initial;
+    g_pub_idx.store(0, std::memory_order_relaxed);
+    g_pub_gen.store(1, std::memory_order_release);
+    g_hist.clear();
+
+    uartSetup((uart_port_t)UART_NUM_RX_SIDE, PIN_RX_CRSF_OUT, PIN_RX_CRSF_IN, initial.crsf_baud,
+              UART_PARITY_DISABLE, UART_STOP_BITS_1, false);
+    uartSetup((uart_port_t)UART_NUM_FC_SIDE, PIN_FC_CRSF_OUT, PIN_FC_CRSF_IN, initial.crsf_baud,
+              UART_PARITY_DISABLE, UART_STOP_BITS_1, false);
+    // SBUS: 8E2, inverted, RX only.
+    uartSetup((uart_port_t)UART_NUM_SBUS, UART_PIN_NO_CHANGE, PIN_SBUS_IN, sbusBaud(initial.sbus_fast),
+              UART_PARITY_EVEN, UART_STOP_BITS_2, true);
+    c1.applied_baud = initial.crsf_baud;
+    c1.applied_sbus_fast = initial.sbus_fast ? 1 : 0;
+
+    xTaskCreatePinnedToCore(bridgeTask, "bridge", 4096, nullptr, configMAX_PRIORITIES - 1, nullptr, 1);
+}
+
+bool publishConfig(const Config& c, uint32_t timeout_ms) {
+    uint32_t t0 = millis();
+    // Wait until core 1 has adopted the previous publish, so the buffer we are
+    // about to overwrite is no longer in use.
+    while (g_ack_gen.load(std::memory_order_acquire) != g_pub_gen.load(std::memory_order_acquire)) {
+        if (millis() - t0 > timeout_ms) return false;
+        vTaskDelay(1);
+    }
+    uint32_t idx = 1u - g_pub_idx.load(std::memory_order_relaxed);
+    g_cfg_buf[idx] = c;
+    std::atomic_thread_fence(std::memory_order_release);
+    g_pub_idx.store(idx, std::memory_order_relaxed);
+    g_pub_gen.store(g_pub_gen.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    return true;
+}
+
+bool readSnapshot(LiveSnapshot& out) { return g_snap.read(out); }
+const LatencyHist& latencyHist() { return g_hist; }
+
+void requestRecenter() { g_req_recenter.store(g_req_recenter.load() + 1, std::memory_order_release); }
+void requestRecenterClear() { g_req_clear.store(g_req_clear.load() + 1, std::memory_order_release); }
+void requestStatsReset() { g_req_reset.store(g_req_reset.load() + 1, std::memory_order_release); }
+
+bool enterPassthrough(uint32_t baud, uint32_t timeout_ms) {
+    g_pt_req_baud.store(baud, std::memory_order_relaxed);
+    g_pt_req.store(g_pt_req.load() + 1, std::memory_order_release);
+    uint32_t t0 = millis();
+    while (!g_pt_active.load(std::memory_order_acquire)) {
+        if (millis() - t0 > timeout_ms) return false;
+        vTaskDelay(1);
+    }
+    return true;
+}
+
+void setPassthroughBaud(uint32_t baud) {
+    g_pt_req_baud.store(baud, std::memory_order_relaxed);
+    g_pt_baud_gen.store(g_pt_baud_gen.load() + 1, std::memory_order_release);
+}
+
+bool passthroughActive() { return g_pt_active.load(std::memory_order_acquire) != 0; }
+PtRing& ptToReceiver() { return g_pt_to_rx; }
+PtRing& ptFromReceiver() { return g_pt_from_rx; }
+uint32_t heartbeat() { return g_heartbeat.load(std::memory_order_relaxed); }
+bool started() { return g_started.load(std::memory_order_acquire) != 0; }
+
+ArmView armView() {
+    LiveSnapshot s;
+    ArmView v{false, false};
+    if (g_snap.read(s)) {
+        v.link_up = s.link_up;
+        v.armed = s.armed;
+    }
+    return v;
+}
+
+}  // namespace bridge
+}  // namespace htb

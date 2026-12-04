@@ -1,0 +1,21 @@
+// USB CDC glue (core 0): CLI, debug log, and the passthrough pump.
+#pragma once
+
+#include <stdint.h>
+
+namespace htb {
+namespace usb {
+
+void begin();
+
+// Debug log; silent unless enabled with "log on" (stray text would confuse
+// the ELRS flashing tools). Never call from core 1.
+void log(const char* fmt, ...);
+bool logEnabled();
+
+bool passthroughActive();
+// Request exit from passthrough (web UI); reboots the device.
+void requestPassthroughExit();
+
+}  // namespace usb
+}  // namespace htb

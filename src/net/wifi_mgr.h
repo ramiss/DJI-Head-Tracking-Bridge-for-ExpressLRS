@@ -1,0 +1,20 @@
+// Wi-Fi access point + captive DNS, switched by WifiPolicy (core 0).
+#pragma once
+
+#include <stdint.h>
+
+#include "config/config_model.h"
+
+namespace htb {
+namespace wifi {
+
+void begin(const Config& c);
+void loop();  // ~every 10 ms from the system task
+
+bool isOn();
+uint32_t forcedRemainingMs();
+int clientCount();
+const char* ssid();
+
+}  // namespace wifi
+}  // namespace htb
