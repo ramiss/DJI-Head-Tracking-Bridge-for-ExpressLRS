@@ -24,7 +24,8 @@ using PtRing = SpscRing<kPtRingSize>;
 
 // Called once from setup() (core 1 context, before Wi-Fi). Configures the
 // UARTs and starts the bridge task pinned to core 1 at max priority.
-void start(const Config& initial);
+// safe_mode: head tracking forced off (pure transparent pipe).
+void start(const Config& initial, bool safe_mode);
 
 // Core 0: publish a validated config. Blocks (<= timeout) until core 1 has
 // adopted the previous publish. Returns false on timeout.
@@ -36,6 +37,10 @@ const LatencyHist& latencyHist();  // racy-but-word-atomic read
 void requestRecenter();
 void requestRecenterClear();
 void requestStatsReset();
+// Bench fault injection. stall=false: core 1 raises Reason::SelfTest (FC
+// output silenced, restart). stall=true: core 1 freezes for 300 ms so the
+// supervisor's stall watchdog fires. Caller must refuse while armed.
+void requestSelfTest(bool stall);
 
 // Passthrough. enterPassthrough() is acknowledged by core 1 (bridge stopped).
 bool enterPassthrough(uint32_t baud, uint32_t timeout_ms = 200);
@@ -47,6 +52,15 @@ PtRing& ptFromReceiver();  // core 1 producer (RX -> USB), core 0 consumer
 // Core-1 liveness for the supervisor.
 uint32_t heartbeat();
 bool started();
+
+// Non-zero (htb::Reason) once core 1 has detected a fault. The FC output is
+// already silenced at that point; the supervisor restarts the chip.
+uint32_t faultCode();
+
+// Disconnects the FC TX pad from the UART and drives it idle-high: the FC
+// receives nothing and enters RX failsafe. Any core, any time; irreversible
+// until restart.
+void silenceFcOutput();
 
 // Current arm/link view (from the latest snapshot), for core-0 policy.
 struct ArmView {

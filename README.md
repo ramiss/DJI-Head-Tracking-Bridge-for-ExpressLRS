@@ -21,6 +21,9 @@ channels of your choice. Everything else passes through untouched.
   - HT-Bridge never creates RC frames. If the receiver goes silent, the FC sees silence and fails safe.
   - A corrupted frame always stays invalid. The CRC is never "repaired".
   - With HT disabled the bridge is fully transparent.
+  - **If anything in the bridge goes wrong, it goes silent towards the FC**, exactly like an ELRS
+    receiver that has stopped sending, so the FC enters its own RX failsafe. Then it restarts.
+    See [Fault handling](#fault-handling-fail-silent).
 - **Head tracking:** per axis you get input/output limits, reverse, deadband,
   expo, gain, recenter, and a park position with offset. Parking uses smooth
   ramps, with no steps. If SBUS is lost, the last value is held, then the output
@@ -146,6 +149,7 @@ Open the USB serial port (any baud). The device prints nothing by default.
 
 ```
 help            status          config          log on|off      reboot
+selftest fault  selftest stall  (bench tests of the fail-silent path; refused while armed)
 #               (Betaflight CLI emulation, used by the ELRS tools)
 ```
 
@@ -155,14 +159,69 @@ help            status          config          log on|off      reboot
 - HT-Bridge never generates RC frames. Make sure your FC failsafe works with
   HT-Bridge installed: unplug the receiver and confirm the FC enters failsafe.
 - Saving settings, OTA, factory reset, reboot and passthrough are refused while armed.
+  Saving and factory reset are also refused during receiver passthrough.
+  A reboot scheduled from the web UI waits if the aircraft arms before it fires.
 - **Flash writes stall the bridge.** On the ESP32-S3, any SPI-flash write
   (Save, OTA, PHY calibration on the first Wi-Fi start) briefly parks the
   bridge core, which causes a short RC gap. That is why all of these happen only
   while disarmed. Measure the gap on your bench (BENCH_TEST §8).
 - At power-up the ESP32-S3 ROM prints its boot banner on GPIO43 (D6), towards
   the receiver's RX pad, for a few milliseconds before HT-Bridge takes over the pin.
-- A core-1 watchdog restarts the device if the bridge loop stalls for more than 50 ms.
-  The brownout detector is enabled.
+- A core-0 supervisor restarts the device, with the FC output silenced, if the bridge loop stalls for more than 50 ms.
+  Any detected fault does the same. See [Fault handling](#fault-handling-fail-silent). The brownout detector is enabled.
+
+## Fault handling (fail silent)
+
+HT-Bridge treats "output nothing" as the only safe failure. A frame with
+every channel at zero would still be a *valid* frame, and the FC would obey it.
+Only silence makes Betaflight declare RX loss and run its failsafe. So on any
+fault, HT-Bridge:
+
+1. **Silences the FC output.** The FC TX pad (D8) is disconnected from the
+   UART and driven idle-high, so nothing more can reach the FC, whatever the
+   UART does.
+2. **Restarts.** The reason is kept in RTC memory. The FC pad is held
+   high through the reset, so the FC sees continuous silence until the
+   bridge is running again (about 0.3–1 s; measure it in BENCH_TEST §12).
+
+What counts as a fault:
+
+| Detected by | Condition | Limit |
+|---|---|---|
+| core 1 (bridge) | a byte for the FC would have to be dropped (TX queue full) | immediate |
+| core 1 | cut-through did not emit exactly one byte per input byte | immediate |
+| core 1 | RX→FC byte accounting: bytes in ≠ bytes out + bytes held | checked on every read |
+| core 1 | FC UART TX not draining | 20 ms |
+| core 1 | a head-tracking value is not finite, or is outside that axis's output limits | before it is injected |
+| core 1 | the adopted config breaks a target-channel guard (CH1–4, arm or switch channel, duplicate) | on adoption |
+| supervisor (core 0) | bridge loop stopped (heartbeat frozen) | 50 ms (500 ms during a flash write) |
+| supervisor | receiver passthrough: USB pump stopped | 1 s |
+| chip | crash (panic) or hardware watchdog | n/a |
+
+Not faults:
+- **SBUS / head-tracking loss** holds the last value, then ramps to park. The aircraft keeps flying normally.
+- **Receiver silence** is passed on as silence, so the FC fails safe by itself.
+- **UART overruns and CRC errors on the input** are counted. The FC rejects the damaged frames by CRC.
+
+**Safe mode.** After **3 fault restarts in a row**, the bridge boots in safe
+mode. Head tracking is forced off and it works as a plain transparent pipe.
+The web UI shows a red banner, and the LED double-flashes every 2 s. Safe mode
+ends with a power cycle or a deliberate reboot (UI/CLI). The count of fault
+restarts resets after 60 s of healthy running (but not while in safe mode).
+
+**Receiver passthrough watchdog.** The FC is already silent during
+passthrough. HT-Bridge restarts (ending passthrough) in two cases:
+- the USB pump stalls for 1 s;
+- the host sends nothing to the receiver for 10 minutes.
+
+Two things are counted but do *not* force a restart:
+- receiver→USB bytes dropped while the host is not reading. The ELRS tools
+  close and reopen the port mid-sequence while the receiver keeps streaming
+  CRSF, so this is normal.
+- UART overruns. esptool's own checksums and retries handle these.
+
+The last reset reason, fault-restart count and safe-mode state are shown in
+**Wi-Fi & System**, by the CLI status command, and in /api/status (sys.last_reset, sys.safe_mode).
 
 ## Project layout
 
@@ -173,7 +232,7 @@ src/ht/       head-tracking pipeline, switches, arm state (pure C++)
 src/config/   config model + validation (pure C++), NVS store, manager
 src/net/      Wi-Fi AP + policy, web server / WebSocket
 src/usb/      CLI + Betaflight emulation (pure C++), USB glue + passthrough pump
-src/diag/     seqlock snapshot, latency histogram, status JSON, supervisor
+src/diag/     seqlock snapshot, latency histogram, status JSON, supervisor, fault/boot record (pure C++)
 web/          single-file web UI
 test/         host unit tests (pio test -e native)
 docs/         PASSTHROUGH.md, BENCH_TEST.md

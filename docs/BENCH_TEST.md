@@ -85,3 +85,26 @@ See [PASSTHROUGH.md](PASSTHROUGH.md).
 ## 11. Robustness
 - [ ] Leave it running for 1 h with Wi-Fi off. Zero RX→FC CRC errors and zero UART overruns introduced by HT-Bridge.
 - [ ] Brownout: sag the 5 V supply. The device resets cleanly (brownout detector is enabled in the core's sdkconfig, level 7).
+
+## 12. Fail-silent and watchdogs (critical)
+Use the logic analyzer on **D8** (HT-Bridge → FC) and watch the Betaflight
+Receiver tab / arming flags. Run the CLI over USB (log on shows the reset
+reason at boot).
+
+- [ ] **Injected fault**: selftest fault. D8 goes **idle-high immediately**. No partial frames follow, except at most one cut-off byte. The FC shows RX failsafe. The bridge restarts, and RC returns.
+- [ ] Gap on D8 from the fault to the first frame after the restart: ______ ms. Confirm that D8 stays **high** (not floating, not low) for the whole gap. That proves the pad hold survives the reset.
+- [ ] After the restart, the web UI shows *Last restart was caused by a fault: self-test*, and status shows Last reset: fault: self-test (injected).
+- [ ] **Stall watchdog**: selftest stall. The bridge loop freezes. Within about 50 ms D8 goes high and the device restarts. Last reset: ault: bridge loop stalled.
+- [ ] **Safe mode**: run selftest fault three times in a row (each within 60 s of boot). The third boot is in **safe mode**: red banner, LED double-flash, HT channels pass through unmodified (check in the Betaflight Receiver tab). Power-cycle: back to normal.
+- [ ] Healthy-uptime reset: selftest fault once, wait more than 60 s, then selftest fault twice more. **No** safe mode (the count was cleared).
+- [ ] selftest is refused while armed (props off!).
+- [ ] **Reset paths not under our control**: during a crash (panic) the pad hold is *not* applied. Note what D8 does during a panic reset (needs a debug build or a deliberate crash): ______. With the pad floating, the FC's RX pull-up decides what it sees. Check whether your FC enables one.
+- [ ] Normal reboot (UI / CLI eboot): D8 stays high through the reboot gap as well.
+- [ ] 1 h soak (as in §11): no fault restarts. Last reset is still power on.
+- [ ] Head-tracking loss (unplug SBUS) does **not** trigger a fault: the axes hold, then park, and RC keeps flowing.
+
+## 13. Passthrough watchdog
+- [ ] During a receiver flash, the UI passthrough banner shows the host idle time counting up only while the host sends nothing.
+- [ ] Leave passthrough idle (receiver in bootloader, flasher not flashing) for over 10 minutes. The bridge restarts into normal operation. Last reset: passthrough idle timeout.
+- [ ] pt.rx_drops rises while the ELRS tool has the port closed between its steps. That is expected and must **not** restart the bridge.
+- [ ] Save / factory reset are refused while passthrough is active.

@@ -102,12 +102,18 @@ struct LiveSnapshot {
     uint8_t baud_fc_accepted;    // last FC response accepted (1) or rejected (0)
     uint8_t bridge_mode;         // 0 cut-through, 1 store-and-forward
     uint8_t ht_enabled;
-    uint8_t _pad0;
+    uint8_t fault_code;          // htb::Reason; non-zero = FC output silenced, restart pending
 
     uint32_t pt_baud;            // passthrough UART baud
     uint32_t pt_bytes_to_rx;
     uint32_t pt_bytes_from_rx;
+    uint32_t pt_last_to_rx_ms;   // uptime_ms of the last host->receiver byte (or PT entry)
+    uint32_t pt_rx_drops;        // receiver->USB bytes dropped (host not reading)
+    uint32_t pt_rx_overruns;     // UART1 RX FIFO overflows while in passthrough
     uint32_t cfg_generation;     // adopted config generation
+
+    uint8_t safe_mode;           // 1 = HT forced off after repeated fault restarts
+    uint8_t _pad1[3];
 };
 
 static_assert(sizeof(LiveSnapshot) % 4 == 0, "LiveSnapshot must be word sized");

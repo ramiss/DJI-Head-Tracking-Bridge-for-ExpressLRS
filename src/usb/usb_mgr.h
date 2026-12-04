@@ -17,5 +17,8 @@ bool passthroughActive();
 // Request exit from passthrough (web UI); reboots the device.
 void requestPassthroughExit();
 
+// Increments every pass of the USB task loop (supervisor's passthrough watchdog).
+uint32_t heartbeat();
+
 }  // namespace usb
 }  // namespace htb

@@ -25,6 +25,7 @@ namespace {
 std::atomic<bool> s_log{false};
 std::atomic<bool> s_pt{false};
 std::atomic<bool> s_exit_req{false};
+std::atomic<uint32_t> s_heartbeat{0};
 
 SemaphoreHandle_t s_tx_mtx;
 
@@ -102,7 +103,20 @@ class Host : public CliHost {
         writeAll("rebooting\r\n", 11);
         Serial.flush();
         delay(50);
-        esp_restart();
+        supervisor::restart(Reason::UserReboot);
+    }
+    void selfTest(const char* what) override {
+        if (passthroughBlockedByArm()) {
+            writeAll("selftest refused while armed\r\n", 30);
+            return;
+        }
+        bool stall = !strcmp(what, "stall");
+        const char* msg = stall ? "selftest: freezing bridge loop, expect restart\r\n"
+                                : "selftest: injecting bridge fault, expect restart\r\n";
+        writeAll(msg, strlen(msg));
+        Serial.flush();
+        delay(50);
+        bridge::requestSelfTest(stall);
     }
     const char* firmwareVersion() override { return HTB_FW_VERSION; }
 };
@@ -155,9 +169,10 @@ void pump() {
 
 void task(void*) {
     for (;;) {
+        s_heartbeat.store(s_heartbeat.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         if (s_exit_req.load()) {
             delay(20);
-            esp_restart();  // clean state after passthrough
+            supervisor::restart(Reason::PtExit);  // clean state after passthrough
         }
         if (s_pt.load()) {
             pump();
@@ -201,6 +216,7 @@ void log(const char* fmt, ...) {
 bool logEnabled() { return s_log.load(); }
 bool passthroughActive() { return s_pt.load(); }
 void requestPassthroughExit() { s_exit_req.store(true); }
+uint32_t heartbeat() { return s_heartbeat.load(std::memory_order_relaxed); }
 
 }  // namespace usb
 }  // namespace htb

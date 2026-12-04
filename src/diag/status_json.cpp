@@ -148,6 +148,10 @@ size_t buildJson(char* buf, size_t cap) {
     pt["baud"] = s.pt_baud;
     pt["to_rx"] = s.pt_bytes_to_rx;
     pt["from_rx"] = s.pt_bytes_from_rx;
+    pt["rx_drops"] = s.pt_rx_drops;
+    pt["rx_ovr"] = s.pt_rx_overruns;
+    pt["idle_s"] = s.passthrough ? (s.uptime_ms - s.pt_last_to_rx_ms) / 1000u : 0;
+    pt["idle_limit_s"] = kPtIdleTimeoutMs / 1000u;
 
     JsonObject dirs = d["dirs"].to<JsonObject>();
     dirJson(dirs["rx2fc"].to<JsonObject>(), s.rx2fc, r.rx_bps);
@@ -189,6 +193,12 @@ size_t buildJson(char* buf, size_t cap) {
     sys["loops_per_s"] = (long)r.loops;
     sys["max_stall_ms"] = supervisor::maxObservedStallMs();
     sys["ht"] = (bool)s.ht_enabled;
+    BootInfo bi = supervisor::bootInfo();
+    sys["safe_mode"] = (bool)s.safe_mode;
+    sys["last_reset"] = reasonName(bi.last);
+    sys["last_reset_fault"] = isFault(bi.last);
+    sys["fault_restarts"] = bi.consecutive;
+    sys["fault"] = s.fault_code ? reasonName((Reason)s.fault_code) : "";
     store::LoadResult lr = cfgmgr::loadResult();
     sys["cfg_load"] = lr == store::LoadResult::Loaded ? "nvs" : (lr == store::LoadResult::Defaults ? "defaults" : "corrupt-defaults");
 
@@ -233,6 +243,19 @@ void buildText(String& o) {
     snprintf(b, sizeof(b), "Wi-Fi: %s  passthrough: %s  config: %s\r\n", wifi::isOn() ? "on" : "off",
              s.passthrough ? "ACTIVE" : "off", cfgmgr::dirty() ? "unsaved changes" : "saved");
     o += b;
+    {
+        BootInfo bi = supervisor::bootInfo();
+        snprintf(b, sizeof(b), "Last reset: %s  (consecutive fault restarts: %u)%s\r\n", reasonName(bi.last),
+                 bi.consecutive, s.safe_mode ? "  SAFE MODE: head tracking forced off" : "");
+        o += b;
+    }
+    if (s.passthrough) {
+        snprintf(b, sizeof(b), "Passthrough: baud %lu, to RX %lu B, from RX %lu B, dropped %lu B, overruns %lu, idle %lu s\r\n",
+                 (unsigned long)s.pt_baud, (unsigned long)s.pt_bytes_to_rx, (unsigned long)s.pt_bytes_from_rx,
+                 (unsigned long)s.pt_rx_drops, (unsigned long)s.pt_rx_overruns,
+                 (unsigned long)((s.uptime_ms - s.pt_last_to_rx_ms) / 1000u));
+        o += b;
+    }
     if (s.baud_proposals)
         o += "WARNING: CRSF baud negotiation seen; disable it on the FC (crsf_use_negotiated_baud = OFF)\r\n";
 }

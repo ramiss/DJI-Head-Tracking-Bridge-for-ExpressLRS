@@ -65,6 +65,9 @@ tools' own parsing rules (delimiters, regexes, mask check) to the replies.
 
 **Leaving passthrough** happens by USB bus unmount, by a power cycle, or with the
 web UI's *Exit passthrough* button (which reboots HT-Bridge into a clean state).
+A watchdog also ends it with a restart if the USB pump stalls for 1 s, or if the
+host sends nothing to the receiver for 10 minutes. The FC TX pad is silenced
+(disconnected from the UART, held idle-high) for the whole of passthrough.
 If HT-Bridge is powered from the FC, unplugging USB may produce only a bus
 *suspend* rather than an unmount. Power-cycle in that case.
 

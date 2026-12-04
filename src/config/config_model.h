@@ -93,6 +93,11 @@ struct ValidationResult {
 // Validates every field and every safety guard. Shared by web, import and CLI.
 ValidationResult validate(const Config& c);
 
+// Allocation-free re-check of the safety-relevant subset of validate(), run
+// by core 1 on every config it adopts (belt and braces against memory
+// corruption or a bypassed validate()). IRAM-resident on the target.
+bool runtimeGuardsOk(const Config& c);
+
 // ---- JSON ----------------------------------------------------------------
 void toJson(const Config& c, JsonObject out);
 

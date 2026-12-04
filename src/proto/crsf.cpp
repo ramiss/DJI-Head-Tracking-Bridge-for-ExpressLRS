@@ -37,7 +37,7 @@ void packChannels(const uint16_t in[16], uint8_t p[22]) {
     }
 }
 
-void patchClear(PatchTable& t) {
+HTB_IRAM void patchClear(PatchTable& t) {
     memset(t.mask, 0, sizeof(t.mask));
     memset(t.val, 0, sizeof(t.val));
     t.any = false;

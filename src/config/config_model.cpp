@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "htb_attr.h"
+
 namespace htb {
 
 const char* const kAxisNames[kNumAxes] = {"pitch", "yaw", "roll"};
@@ -179,6 +181,31 @@ ValidationResult validate(const Config& c) {
     if (!isValidTxPower(c.wifi.tx_power_dbm)) r.add("wifi.tx_power_dbm", "unsupported TX power");
     if (c.wifi.on_delay_ms > 60000) r.add("wifi.on_delay_ms", "delay must be 0..60000 ms");
     return r;
+}
+
+// ---------------------------------------------------------------------------
+HTB_IRAM bool runtimeGuardsOk(const Config& c) {
+    if (c.bridge_mode != BridgeMode::CutThrough && c.bridge_mode != BridgeMode::StoreForward) return false;
+    if (c.sw_arm.ch > kNumChannels || c.sw_recenter.ch > kNumChannels || c.sw_disable.ch > kNumChannels)
+        return false;
+    for (int i = 0; i < kNumAxes; i++) {
+        const AxisCfg& a = c.axis[i];
+        if (a.source_sbus_ch < 1 || a.source_sbus_ch > kNumChannels) return false;
+        if (!(a.out_min >= 800 && a.out_max <= 2200 && a.out_min < a.out_center && a.out_center < a.out_max))
+            return false;
+        if (!(a.in_min < a.in_center && a.in_center < a.in_max)) return false;
+        if (!(a.gain >= 0.1f && a.gain <= 3.0f)) return false;  // also rejects NaN
+        if (!(a.deadband >= 0.0f && a.deadband <= 0.2f)) return false;
+        if (!(a.expo >= 0.0f && a.expo <= 1.0f)) return false;
+        const uint8_t t = a.target_crsf_ch;
+        if (t == 0) continue;
+        if (t > kNumChannels) return false;
+        if (t <= 4 && !c.allow_stick_channels) return false;
+        if (t == c.sw_arm.ch || t == c.sw_recenter.ch || t == c.sw_disable.ch) return false;
+        for (int j = 0; j < i; j++)
+            if (c.axis[j].target_crsf_ch == t) return false;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------

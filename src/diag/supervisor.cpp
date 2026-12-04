@@ -3,7 +3,12 @@
 #include <Arduino.h>
 #include <atomic>
 
+#include "board_pins.h"
 #include "bridge/bridge_core.h"
+#include "driver/gpio.h"
+#include "esp_attr.h"
+#include "esp_system.h"
+#include "usb/usb_mgr.h"
 
 namespace htb {
 namespace supervisor {
@@ -12,6 +17,10 @@ static std::atomic<int> s_flash_guards{0};
 static std::atomic<bool> s_armed_latched{false};
 static volatile uint32_t s_max_stall = 0;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+
+RTC_NOINIT_ATTR static BootRecord s_rec;
+static BootInfo s_boot{Reason::Unknown, 0, false};
+static portMUX_TYPE s_restart_mux = portMUX_INITIALIZER_UNLOCKED;
 
 void flashBegin() {
     portENTER_CRITICAL(&s_mux);
@@ -32,32 +41,89 @@ void setArmedLatched(bool v) { s_armed_latched.store(v); }
 bool armedLatched() { return s_armed_latched.load(); }
 uint32_t maxObservedStallMs() { return s_max_stall; }
 
+// Runs inside every esp_restart() (ours or a library's): keep the FC pad
+// idle-high through the reset. bridge::start() releases the hold.
+static void onShutdown() {
+    bridge::silenceFcOutput();
+    gpio_hold_en((gpio_num_t)PIN_FC_CRSF_OUT);
+}
+
+static HwReset hwReset() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return HwReset::PowerOn;
+        case ESP_RST_SW: return HwReset::Software;
+        case ESP_RST_PANIC:
+        case ESP_RST_CPU_LOCKUP: return HwReset::Panic;
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT: return HwReset::Watchdog;
+        case ESP_RST_BROWNOUT:
+        case ESP_RST_PWR_GLITCH: return HwReset::Brownout;
+        default: return HwReset::Other;
+    }
+}
+
+BootInfo bootInit() {
+    s_boot = bootRecordUpdate(s_rec, hwReset());
+    esp_register_shutdown_handler(onShutdown);
+    return s_boot;
+}
+
+BootInfo bootInfo() { return s_boot; }
+
+void restart(Reason why) {
+    bridge::silenceFcOutput();  // first, before anything that could stall
+    portENTER_CRITICAL(&s_restart_mux);
+    bootRecordSetPending(s_rec, why);
+    portEXIT_CRITICAL(&s_restart_mux);
+    esp_restart();
+}
+
 static void task(void*) {
     while (!bridge::started()) vTaskDelay(pdMS_TO_TICKS(5));
-    uint32_t last_hb = bridge::heartbeat();
+    StallMeter core1(10);  // a frozen core 0 is not evidence of a core-1 hang
+    core1.reset(bridge::heartbeat());
+    PtWatchdog ptw;
+    bool healthy_cleared = s_boot.safe_mode;  // never leave safe mode on uptime alone
     uint32_t last_ms = millis();
-    uint32_t stall = 0;
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(5));
         uint32_t now = millis();
         uint32_t el = now - last_ms;
         last_ms = now;
-        if (el > 10) el = 10;  // a frozen core 0 is not evidence of a core-1 hang
-        uint32_t hb = bridge::heartbeat();
-        if (hb == last_hb) {
-            stall += el;
-        } else {
-            last_hb = hb;
-            stall = 0;
-        }
+
+        // 1. Core-1 fault: FC output already silenced by core 1.
+        uint32_t f = bridge::faultCode();
+        if (f) restart((Reason)f);
+
+        // 2. Core-1 stall.
+        uint32_t stall = core1.update(bridge::heartbeat(), el);
         if (stall > s_max_stall) s_max_stall = stall;
         uint32_t limit = s_flash_guards.load() > 0 ? kStallLimitFlashMs : kStallLimitMs;
-        if (stall > limit) esp_restart();
+        if (stall > limit) restart(Reason::Core1Stall);
+
+        // 3. Receiver passthrough watchdog.
+        if (bridge::passthroughActive()) {
+            if (!ptw.active()) ptw.start(usb::heartbeat());
+            uint32_t idle = 0;
+            LiveSnapshot s;
+            if (bridge::readSnapshot(s) && s.passthrough) idle = s.uptime_ms - s.pt_last_to_rx_ms;
+            Reason r = ptw.update(el, usb::heartbeat(), idle);
+            if (r != Reason::None) restart(r);
+        }
+
+        // 4. Healthy for a while: forget earlier fault restarts.
+        if (!healthy_cleared && now >= kHealthyUptimeMs) {
+            healthy_cleared = true;
+            portENTER_CRITICAL(&s_restart_mux);
+            bootRecordClearConsecutive(s_rec);
+            portEXIT_CRITICAL(&s_restart_mux);
+        }
     }
 }
 
-void start() { xTaskCreatePinnedToCore(task, "supervisor", 3072, nullptr, configMAX_PRIORITIES - 2, nullptr, 0); }
+void start() { xTaskCreatePinnedToCore(task, "supervisor", 4096, nullptr, configMAX_PRIORITIES - 2, nullptr, 0); }
 
 }  // namespace supervisor
 }  // namespace htb

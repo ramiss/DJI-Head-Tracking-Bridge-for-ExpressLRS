@@ -23,6 +23,7 @@ AsyncWebSocket s_ws("/ws");
 
 volatile uint32_t s_reboot_at = 0;
 volatile bool s_reboot_pending = false;
+volatile Reason s_reboot_reason = Reason::UserReboot;
 
 constexpr size_t kMaxBody = 16 * 1024;
 constexpr uint32_t kWsPeriodMs = 50;  // 20 Hz
@@ -144,7 +145,7 @@ void handleFactoryReset(AsyncWebServerRequest* req) {
     char err[64];
     if (!cfgmgr::factoryReset(err, sizeof(err))) return sendErr(req, armedNow() ? 409 : 500, err);
     sendOk(req);
-    scheduleReboot(500);
+    scheduleReboot(500, Reason::FactoryReset);
 }
 
 void handleOtaUpload(AsyncWebServerRequest* req, const String&, size_t index, uint8_t* data, size_t len,
@@ -198,7 +199,7 @@ void handleOtaUpload(AsyncWebServerRequest* req, const String&, size_t index, ui
 void handleOtaDone(AsyncWebServerRequest* req) {
     if (s_ota_ok) {
         sendOk(req);
-        scheduleReboot(800);
+        scheduleReboot(800, Reason::OtaDone);
         return;
     }
     if (s_ota_active) {  // connection ended early
@@ -220,7 +221,8 @@ bool isCaptiveRequest(AsyncWebServerRequest* req) {
 
 }  // namespace
 
-void scheduleReboot(uint32_t delay_ms) {
+void scheduleReboot(uint32_t delay_ms, Reason why) {
+    s_reboot_reason = why;
     s_reboot_at = millis() + delay_ms;
     s_reboot_pending = true;
 }
@@ -272,7 +274,7 @@ void begin() {
         // A reboot means an RC blackout until the bridge is back: never while armed.
         if (armedNow()) return sendErr(req, 409, "refused while armed");
         sendOk(req);
-        scheduleReboot(300);
+        scheduleReboot(300, Reason::UserReboot);
     });
     s_server.on("/api/passthrough/exit", HTTP_POST, [](AsyncWebServerRequest* req) {
         sendOk(req);
@@ -306,9 +308,10 @@ void loop() {
         last_cleanup = now;
         s_ws.cleanupClients();
     }
-    if (s_reboot_pending && (int32_t)(now - s_reboot_at) >= 0) {
+    // A deferred reboot never fires while armed (it would blank RC); it waits.
+    if (s_reboot_pending && (int32_t)(now - s_reboot_at) >= 0 && !armedNow()) {
         delay(50);
-        esp_restart();
+        supervisor::restart(s_reboot_reason);
     }
 }
 

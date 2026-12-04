@@ -115,6 +115,8 @@ void UsbCli::execNormal(char* line) {
               "  config          dump configuration JSON\r\n"
               "  log on|off      enable/disable debug log output on USB\r\n"
               "  reboot          restart the device\r\n"
+              "  selftest fault  bench test: simulate a bridge fault (FC output silenced, restart)\r\n"
+              "  selftest stall  bench test: freeze the bridge loop (supervisor restart)\r\n"
               "  #               enter Betaflight CLI emulation (receiver passthrough)\r\n");
     } else if (!strcmp(cmd, "status")) {
         host_.printStatus();
@@ -129,6 +131,12 @@ void UsbCli::execNormal(char* line) {
         printf("log %s\r\n", host_.logEnabled() ? "on" : "off");
     } else if (!strcmp(cmd, "reboot")) {
         host_.reboot();  // host prints the result (refused while armed)
+    } else if (!strcmp(cmd, "selftest")) {
+        char* a = nextToken(&p);
+        if (a && (!strcmp(a, "fault") || !strcmp(a, "stall")))
+            host_.selfTest(a);  // host prints the result (refused while armed)
+        else
+            print("usage: selftest fault|stall\r\n");
     } else if (!strcmp(cmd, "version")) {
         printf("HT-Bridge %s\r\n", host_.firmwareVersion());
     } else {

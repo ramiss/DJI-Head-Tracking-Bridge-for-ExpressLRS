@@ -9,6 +9,17 @@
 // save, OTA, PHY calibration data at Wi-Fi start) makes ESP-IDF park core 1 in
 // an IRAM spin loop for the duration of the flash operation, regardless of
 // IRAM placement. Saves and OTA are therefore only allowed while disarmed.
+//
+// FAULTS: if a self-check fails, core 1 disconnects the FC TX pin from the
+// UART (pin held at idle-high = no frames at all, exactly like an ELRS
+// receiver that stopped sending), stops forwarding, and publishes the fault
+// code. The core-0 supervisor then restarts the chip. Checks:
+//   * a byte to the FC would have to be dropped (TX queue overflow)
+//   * cut-through emitted != 1 byte per input byte
+//   * RX->FC byte accounting: bytes in != bytes out + bytes held
+//   * FC TX queue not draining for kFcTxStallUs
+//   * head-tracking output non-finite or outside its configured limits
+//   * adopted config fails runtimeGuardsOk()
 #include "bridge/bridge_core.h"
 
 #include <Arduino.h>
@@ -17,11 +28,17 @@
 #include "board_pins.h"
 #include "bridge/crsf_engine.h"
 #include "bridge/frame_observer.h"
+#include "diag/fault.h"
 #include "diag/seqlock.h"
+#include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_cpu.h"
+#include "esp_rom_gpio.h"
 #include "esp_timer.h"
+#include "hal/gpio_ll.h"
 #include "hal/uart_ll.h"
+#include "soc/gpio_sig_map.h"
+#include "soc/gpio_struct.h"
 #include "ht/arm_state.h"
 #include "ht/ht_processor.h"
 #include "proto/crsf.h"
@@ -39,6 +56,7 @@ uart_dev_t* const U_FC = UART_LL_GET_HW(UART_NUM_FC_SIDE);  // flight controller
 uart_dev_t* const U_SB = UART_LL_GET_HW(UART_NUM_SBUS);     // SBUS in
 
 constexpr uint32_t kUartErrMask = UART_INTR_RXFIFO_OVF | UART_INTR_FRAM_ERR | UART_INTR_PARITY_ERR;
+constexpr uint32_t kFcTxStallUs = 20000;  // queued bytes for the FC not moving
 
 // ---------------------------------------------------------------------------
 // Cross-core shared state (internal RAM .bss)
@@ -50,6 +68,8 @@ std::atomic<uint32_t> g_ack_gen{0};
 std::atomic<uint32_t> g_req_recenter{0};
 std::atomic<uint32_t> g_req_clear{0};
 std::atomic<uint32_t> g_req_reset{0};
+std::atomic<uint32_t> g_req_selftest{0};
+std::atomic<uint32_t> g_selftest_stall{0};  // 0 = fault, 1 = stall
 
 std::atomic<uint32_t> g_pt_req{0};
 std::atomic<uint32_t> g_pt_req_baud{0};
@@ -59,6 +79,7 @@ std::atomic<uint32_t> g_pt_active{0};
 
 std::atomic<uint32_t> g_heartbeat{0};
 std::atomic<uint32_t> g_started{0};
+std::atomic<uint32_t> g_fault{0};  // htb::Reason, written once by core 1
 
 SeqLock<LiveSnapshot> g_snap;
 LatencyHist g_hist;
@@ -121,8 +142,16 @@ struct Core1 {
     uint32_t err_div = 0;
 
     // command generations seen
-    uint32_t seen_recenter = 0, seen_clear = 0, seen_reset = 0, seen_pt = 0, seen_pt_baud = 0;
+    uint32_t seen_recenter = 0, seen_clear = 0, seen_reset = 0, seen_pt = 0, seen_pt_baud = 0, seen_selftest = 0;
     bool pt = false;
+
+    // safety
+    bool safe_mode = false;   // HT forced off (repeated fault restarts)
+    bool faulted = false;     // FC output silenced, waiting for the restart
+    uint32_t pipe_in = 0;     // RX->FC bytes read (wrapping)
+    uint32_t pipe_out = 0;    // RX->FC bytes handed to the FC writer (wrapping)
+    uint32_t fc_q_tail = 0;   // last seen FC queue tail, for TX stall detection
+    uint32_t fc_q_move_us = 0;
 
     LiveSnapshot work;
 };
@@ -149,14 +178,16 @@ static inline HTB_IRAM void tick() {
     }
 }
 
-static HTB_IRAM void qPush(TxQueue& q, const uint8_t* d, uint32_t n, uint32_t& drops) {
+// Returns false if bytes had to be dropped.
+static HTB_IRAM bool qPush(TxQueue& q, const uint8_t* d, uint32_t n, uint32_t& drops) {
     for (uint32_t i = 0; i < n; i++) {
         if (q.h - q.t >= TxQueue::N) {
             drops += n - i;
-            return;
+            return false;
         }
         q.b[q.h++ & (TxQueue::N - 1)] = d[i];
     }
+    return true;
 }
 
 static HTB_IRAM void qDrain(uart_dev_t* hw, TxQueue& q) {
@@ -171,8 +202,9 @@ static HTB_IRAM void qDrain(uart_dev_t* hw, TxQueue& q) {
 }
 
 // Write bytes to a UART, keeping order with anything already queued.
-static HTB_IRAM void writeOut(uart_dev_t* hw, TxQueue& q, const uint8_t* d, uint32_t n, uint32_t& drops) {
-    if (n == 0) return;
+// Returns false if bytes had to be dropped.
+static HTB_IRAM bool writeOut(uart_dev_t* hw, TxQueue& q, const uint8_t* d, uint32_t n, uint32_t& drops) {
+    if (n == 0) return true;
     if (q.empty()) {
         uint32_t room = uart_ll_get_txfifo_len(hw);
         uint32_t k = n < room ? n : room;
@@ -180,7 +212,30 @@ static HTB_IRAM void writeOut(uart_dev_t* hw, TxQueue& q, const uint8_t* d, uint
         d += k;
         n -= k;
     }
-    if (n) qPush(q, d, n, drops);
+    return n ? qPush(q, d, n, drops) : true;
+}
+
+// ---------------------------------------------------------------------------
+// FC output kill switch. Routes the FC TX pad from the UART to the plain GPIO
+// output register, driven high (UART idle level). Whatever the UART does
+// afterwards never reaches the FC. Safe to call from either core, any time.
+HTB_IRAM void silenceFcPin() {
+    gpio_ll_set_level(&GPIO, PIN_FC_CRSF_OUT, 1);
+    esp_rom_gpio_connect_out_signal(PIN_FC_CRSF_OUT, SIG_GPIO_OUT_IDX, false, false);
+    gpio_ll_output_enable(&GPIO, PIN_FC_CRSF_OUT);
+}
+
+static void publish();  // attribute on the definition only
+
+static HTB_IRAM void enterFault(Reason why) {
+    if (c1.faulted) return;
+    silenceFcPin();  // first: nothing else may reach the FC
+    c1.faulted = true;
+    c1.q_fc.h = c1.q_fc.t = 0;
+    c1.q_rx.h = c1.q_rx.t = 0;
+    c1.work.fault_code = (uint8_t)why;
+    g_fault.store((uint32_t)why, std::memory_order_release);
+    publish();
 }
 
 // ---------------------------------------------------------------------------
@@ -241,14 +296,37 @@ static HTB_IRAM void adoptConfigIfIdle() {
     c1.cfg_gen = gen;
     c1.work.cfg_generation = gen;
     c1.work.bridge_mode = (uint8_t)c1.cfg->bridge_mode;
-    c1.work.ht_enabled = c1.cfg->ht_enabled ? 1 : 0;
+    c1.work.ht_enabled = (c1.cfg->ht_enabled && !c1.safe_mode) ? 1 : 0;
     g_ack_gen.store(gen, std::memory_order_release);
+    if (!runtimeGuardsOk(*c1.cfg)) enterFault(Reason::ConfigGuard);
 }
 
 // ---------------------------------------------------------------------------
+// Every value about to be injected must be finite and inside the axis's own
+// output limits (NaN fails every comparison, so it is caught too).
+static HTB_IRAM bool htOutputsSane() {
+    const Config& c = *c1.cfg;
+    for (int i = 0; i < kNumAxes; i++) {
+        const AxisCfg& a = c.axis[i];
+        if (a.target_crsf_ch < 1 || a.target_crsf_ch > kNumChannels) continue;
+        float v = c1.ht.outUs(i);
+        if (!(v >= (float)a.out_min - 1.0f && v <= (float)a.out_max + 1.0f)) return false;
+    }
+    return true;
+}
+
 static HTB_IRAM void htRefresh() {
     c1.arm.update(c1.now_ms, c1.cfg->arm_use_fm_hint);
     c1.ht.update(c1.now_us);
+    if (c1.safe_mode || !c1.cfg->ht_enabled) {
+        crsf::patchClear(c1.patch);  // transparent pipe
+        return;
+    }
+    if (!htOutputsSane()) {
+        crsf::patchClear(c1.patch);
+        enterFault(Reason::HtInvalid);
+        return;
+    }
     c1.ht.buildPatch(c1.patch);
 }
 
@@ -265,7 +343,9 @@ static HTB_IRAM void rxToFc() {
         if (!c1.eng.idle() && (c1.now_us - c1.rx_last_us) > c1.crsf_gap_us) {
             uint8_t out[RcPatchEngine::kMaxOut];
             int k = c1.eng.abort(out);  // store-and-forward flushes held bytes unmodified
-            writeOut(U_FC, c1.q_fc, out, (uint32_t)k, c1.work.rx2fc.tx_drops);
+            c1.pipe_out += (uint32_t)k;
+            if (!writeOut(U_FC, c1.q_fc, out, (uint32_t)k, c1.work.rx2fc.tx_drops))
+                return enterFault(Reason::FcTxOverflow);
         }
         return;
     }
@@ -275,6 +355,7 @@ static HTB_IRAM void rxToFc() {
     const uint32_t t_read = cc();
     c1.rx_last_us = c1.now_us;
     c1.work.rx2fc.bytes += n;
+    c1.pipe_in += n;
 
     const bool saf = c1.eng.mode() == EngineMode::StoreForward;
     for (uint32_t i = 0; i < n; i++) {
@@ -284,7 +365,11 @@ static HTB_IRAM void rxToFc() {
             c1.frame_t0 = t_read;
             c1.ct_worst = 0;
         }
-        writeOut(U_FC, c1.q_fc, out, r.n_out, c1.work.rx2fc.tx_drops);
+        // Cut-through must emit exactly one byte per input byte.
+        if ((!saf && r.n_out != 1) || r.n_out > RcPatchEngine::kMaxOut) return enterFault(Reason::PipeInvariant);
+        c1.pipe_out += r.n_out;
+        if (!writeOut(U_FC, c1.q_fc, out, r.n_out, c1.work.rx2fc.tx_drops))
+            return enterFault(Reason::FcTxOverflow);
         const uint32_t t_w = cc();
         if (!saf && r.n_out) {
             uint32_t d = t_w - t_read;
@@ -306,11 +391,27 @@ static HTB_IRAM void rxToFc() {
             c1.lat_sum += lat;
             c1.worst_sum += worst;
             g_hist.add(lat);
-            if (r.crc_ok) onValidRcFrame();
+            if (r.crc_ok) {
+                onValidRcFrame();
+                if (c1.faulted) return;
+            }
         } else if (r.crc_ok && f.type() == crsf::TYPE_COMMAND) {
             observeBaudNegotiation(c1.bn, f.frame(), f.frameSize());
         }
     }
+    // Every byte read is either out or (store-and-forward only) held back.
+    if (c1.pipe_in - c1.pipe_out != (uint32_t)c1.eng.held()) enterFault(Reason::PipeInvariant);
+}
+
+// The FC TX queue only fills when the UART is not draining. If queued bytes
+// have not moved for kFcTxStallUs the FC path is broken: fail safe.
+static HTB_IRAM void checkFcTxProgress() {
+    if (c1.q_fc.empty() || c1.q_fc.t != c1.fc_q_tail) {
+        c1.fc_q_tail = c1.q_fc.t;
+        c1.fc_q_move_us = c1.now_us;
+        return;
+    }
+    if ((c1.now_us - c1.fc_q_move_us) > kFcTxStallUs) enterFault(Reason::FcTxStall);
 }
 
 static HTB_IRAM void fcToRx() {
@@ -370,7 +471,12 @@ static HTB_IRAM void checkUartErrors() {
     uint32_t r;
     r = uart_ll_get_intraw_mask(U_RX) & kUartErrMask;
     if (r) {
-        if (r & UART_INTR_RXFIFO_OVF) c1.work.rx2fc.uart_overrun++;
+        if (r & UART_INTR_RXFIFO_OVF) {
+            if (c1.pt)
+                c1.work.pt_rx_overruns++;
+            else
+                c1.work.rx2fc.uart_overrun++;
+        }
         if (r & UART_INTR_FRAM_ERR) c1.work.rx2fc.uart_frame_err++;
         if (r & UART_INTR_PARITY_ERR) c1.work.rx2fc.uart_parity_err++;
         uart_ll_clr_intsts_mask(U_RX, r);
@@ -406,6 +512,7 @@ static HTB_IRAM void resetStats() {
     w.sbus_frame_lost_flags = w.sbus_failsafe_flags = 0;
     w.sbus_uart_frame_err = w.sbus_uart_parity_err = w.sbus_uart_overrun = 0;
     w.pt_bytes_to_rx = w.pt_bytes_from_rx = 0;
+    w.pt_rx_drops = w.pt_rx_overruns = 0;
 }
 
 static HTB_IRAM void handleCommands() {
@@ -423,6 +530,18 @@ static HTB_IRAM void handleCommands() {
     if (v != c1.seen_reset) {
         c1.seen_reset = v;
         resetStats();
+    }
+    v = g_req_selftest.load(std::memory_order_acquire);
+    if (v != c1.seen_selftest) {
+        c1.seen_selftest = v;
+        if (g_selftest_stall.load(std::memory_order_relaxed)) {
+            // Freeze without heartbeat: the supervisor must catch it (> 50 ms).
+            const uint32_t t0 = cc();
+            while ((cc() - t0) < c1.cpu_mhz * 300000u) {
+            }
+        } else {
+            enterFault(Reason::SelfTest);
+        }
     }
 }
 
@@ -457,13 +576,16 @@ static HTB_IRAM void publish() {
     w.baud_fc_responses = c1.bn.responses;
     w.baud_fc_accepted = c1.bn.last_accepted;
     w.pt_baud = g_pt_baud.load(std::memory_order_relaxed);
+    w.safe_mode = c1.safe_mode ? 1 : 0;
     g_snap.write(w);
 }
 
 // ---------------------------------------------------------------------------
 // Passthrough: USB CDC <-> UART1 byte pipe. The FC side goes silent.
 static HTB_IRAM void enterPassthroughNow() {
+    silenceFcPin();  // FC sees no frames -> RX failsafe, until the restart that ends passthrough
     c1.pt = true;
+    c1.work.pt_last_to_rx_ms = c1.now_ms;
     uint8_t dummy[RcPatchEngine::kMaxOut];
     c1.eng.abort(dummy);  // discard (FC side is going silent anyway)
     c1.tlm.reset();
@@ -500,7 +622,7 @@ static HTB_IRAM void passthroughStep() {
         uart_ll_read_rxfifo(U_RX, in, n);
         size_t k = g_pt_from_rx.pushSome(in, n);
         c1.work.pt_bytes_from_rx += k;
-        c1.work.rx2fc.tx_drops += n - k;
+        c1.work.pt_rx_drops += n - k;  // host not reading (e.g. port closed between ELRS tool steps)
     }
     // USB -> RX
     uint32_t room = uart_ll_get_txfifo_len(U_RX);
@@ -511,6 +633,7 @@ static HTB_IRAM void passthroughStep() {
         if (k) {
             uart_ll_write_txfifo(U_RX, out, k);
             c1.work.pt_bytes_to_rx += k;
+            c1.work.pt_last_to_rx_ms = c1.now_ms;
         }
     }
     // FC side: discard anything the FC sends; we transmit nothing to it.
@@ -535,6 +658,22 @@ static void HTB_IRAM bridgeTask(void*) {
     for (;;) {
         g_heartbeat.store(++iter, std::memory_order_relaxed);
         tick();
+
+        if (c1.faulted) {
+            // FC pin is silenced. Swallow all input, transmit nothing, stay
+            // alive (heartbeat + snapshot) until the supervisor restarts us.
+            uint8_t junk[64];
+            uint32_t n;
+            if ((n = uart_ll_get_rxfifo_len(U_RX)) != 0) uart_ll_read_rxfifo(U_RX, junk, n > 64 ? 64 : n);
+            if ((n = uart_ll_get_rxfifo_len(U_FC)) != 0) uart_ll_read_rxfifo(U_FC, junk, n > 64 ? 64 : n);
+            if ((n = uart_ll_get_rxfifo_len(U_SB)) != 0) uart_ll_read_rxfifo(U_SB, junk, n > 64 ? 64 : n);
+            if ((c1.now_us - c1.last_pub_us) >= 10000) {
+                c1.last_pub_us = c1.now_us;
+                publish();
+            }
+            continue;
+        }
+
         adoptConfigIfIdle();
 
         if (!c1.pt && g_pt_req.load(std::memory_order_acquire) != c1.seen_pt) {
@@ -547,6 +686,7 @@ static void HTB_IRAM bridgeTask(void*) {
         } else {
             rxToFc();
             qDrain(U_FC, c1.q_fc);
+            checkFcTxProgress();
             fcToRx();
             qDrain(U_RX, c1.q_rx);
         }
@@ -571,8 +711,14 @@ static void HTB_IRAM bridgeTask(void*) {
 
 // ---------------------------------------------------------------------------
 // Public API
-void start(const Config& initial) {
+void start(const Config& initial, bool safe_mode) {
     c1.cpu_mhz = getCpuFrequencyMhz();
+    c1.safe_mode = safe_mode;
+    // A controlled restart leaves the FC pad held high (see silenceFcOutput /
+    // the supervisor's shutdown handler). Drive it high as a GPIO first, then
+    // release the hold, then hand it to the UART (idle high): no glitch.
+    silenceFcPin();
+    gpio_hold_dis((gpio_num_t)PIN_FC_CRSF_OUT);
     g_cfg_buf[0] = initial;
     g_pub_idx.store(0, std::memory_order_relaxed);
     g_pub_gen.store(1, std::memory_order_release);
@@ -613,6 +759,10 @@ const LatencyHist& latencyHist() { return g_hist; }
 void requestRecenter() { g_req_recenter.store(g_req_recenter.load() + 1, std::memory_order_release); }
 void requestRecenterClear() { g_req_clear.store(g_req_clear.load() + 1, std::memory_order_release); }
 void requestStatsReset() { g_req_reset.store(g_req_reset.load() + 1, std::memory_order_release); }
+void requestSelfTest(bool stall) {
+    g_selftest_stall.store(stall ? 1 : 0, std::memory_order_relaxed);
+    g_req_selftest.store(g_req_selftest.load() + 1, std::memory_order_release);
+}
 
 bool enterPassthrough(uint32_t baud, uint32_t timeout_ms) {
     g_pt_req_baud.store(baud, std::memory_order_relaxed);
@@ -635,6 +785,8 @@ PtRing& ptToReceiver() { return g_pt_to_rx; }
 PtRing& ptFromReceiver() { return g_pt_from_rx; }
 uint32_t heartbeat() { return g_heartbeat.load(std::memory_order_relaxed); }
 bool started() { return g_started.load(std::memory_order_acquire) != 0; }
+uint32_t faultCode() { return g_fault.load(std::memory_order_acquire); }
+void silenceFcOutput() { silenceFcPin(); }
 
 ArmView armView() {
     LiveSnapshot s;

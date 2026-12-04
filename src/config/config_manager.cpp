@@ -81,6 +81,10 @@ bool save(char* err, size_t n) {
         snprintf(err, n, "refused while armed");
         return false;
     }
+    if (bridge::passthroughActive()) {  // a flash write would stall the receiver flashing
+        snprintf(err, n, "refused during passthrough");
+        return false;
+    }
     Config c = current();
     supervisor::FlashGuard g;
     if (!store::save(c)) {
@@ -95,6 +99,10 @@ bool save(char* err, size_t n) {
 bool factoryReset(char* err, size_t n) {
     if (armedNow()) {
         snprintf(err, n, "refused while armed");
+        return false;
+    }
+    if (bridge::passthroughActive()) {
+        snprintf(err, n, "refused during passthrough");
         return false;
     }
     supervisor::FlashGuard g;

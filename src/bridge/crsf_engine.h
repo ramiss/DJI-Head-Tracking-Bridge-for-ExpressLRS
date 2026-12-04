@@ -91,6 +91,7 @@ class RcPatchEngine {
     int abort(uint8_t* out);
 
     bool idle() const { return framer_.idle() && held_ == 0; }
+    int held() const { return held_; }  // bytes held back (store-and-forward)
     const CrsfFramer& framer() const { return framer_; }
 
     // Last CRC-valid RC frame payload, as received and as sent.

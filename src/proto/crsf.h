@@ -84,7 +84,7 @@ void patchSetChannel(PatchTable& t, int ch, uint16_t value);
 static inline float rawToUs(uint16_t v) { return 1500.0f + ((float)v - 992.0f) * 0.625f; }
 static inline HTB_IRAM uint16_t usToRaw(float us) {
     float v = (us - 1500.0f) * 1.6f + 992.0f;
-    if (v < 0.0f) v = 0.0f;
+    if (!(v >= 0.0f)) v = 0.0f;  // also catches NaN
     if (v > 2047.0f) v = 2047.0f;
     return (uint16_t)(v + 0.5f);
 }

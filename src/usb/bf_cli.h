@@ -31,6 +31,8 @@ class CliHost {
     virtual void setLog(bool on) = 0;
     virtual bool logEnabled() = 0;
     virtual void reboot() = 0;
+    // Bench fault injection ("fault" or "stall"). Must refuse while armed.
+    virtual void selfTest(const char* what) { (void)what; }
     virtual const char* firmwareVersion() = 0;
 };
 
