@@ -269,6 +269,8 @@ void begin() {
     s_server.on("/api/import", HTTP_POST, handleImport, nullptr, collectBody);
     s_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
     s_server.on("/api/reboot", HTTP_POST, [](AsyncWebServerRequest* req) {
+        // A reboot means an RC blackout until the bridge is back: never while armed.
+        if (armedNow()) return sendErr(req, 409, "refused while armed");
         sendOk(req);
         scheduleReboot(300);
     });

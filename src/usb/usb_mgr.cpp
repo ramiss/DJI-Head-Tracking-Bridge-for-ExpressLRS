@@ -95,6 +95,11 @@ class Host : public CliHost {
     void setLog(bool on) override { s_log.store(on); }
     bool logEnabled() override { return s_log.load(); }
     void reboot() override {
+        if (passthroughBlockedByArm()) {
+            writeAll("reboot refused while armed\r\n", 28);
+            return;
+        }
+        writeAll("rebooting\r\n", 11);
         Serial.flush();
         delay(50);
         esp_restart();

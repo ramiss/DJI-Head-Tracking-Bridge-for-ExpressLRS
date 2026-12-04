@@ -128,8 +128,7 @@ void UsbCli::execNormal(char* line) {
             host_.setLog(false);
         printf("log %s\r\n", host_.logEnabled() ? "on" : "off");
     } else if (!strcmp(cmd, "reboot")) {
-        print("rebooting\r\n");
-        host_.reboot();
+        host_.reboot();  // host prints the result (refused while armed)
     } else if (!strcmp(cmd, "version")) {
         printf("HT-Bridge %s\r\n", host_.firmwareVersion());
     } else {

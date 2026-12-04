@@ -1,0 +1,87 @@
+# Bench test checklist
+
+None of the items below has been verified on hardware. The firmware builds and
+the host unit tests pass. Everything that depends on real UARTs, USB, Wi-Fi,
+the DJI O4 or the flight controller still needs checking here.
+
+**Props off for every test.** HT-Bridge is in the RC path.
+
+Equipment: ELRS receiver + transmitter, Betaflight FC, DJI O4 air unit +
+goggles, a logic analyzer (≥ 8 MHz sample rate for 420 kbaud; ≥ 24 MHz for
+1.87 Mbaud), and USB access to both HT-Bridge and the FC.
+
+## 1. Basic bring-up
+- [ ] Wiring matches the README table, with a common GND.
+- [ ] At power-up the LED gives a short flash every 2 s (no link). It turns solid once the link is up and SBUS frames arrive.
+- [ ] The USB CLI `status` reports `boot->bridge` time. Record it: ______ µs.
+- [ ] The ESP32 ROM boot banner goes out on D6 (GPIO43 = UART0 TX at reset) towards the receiver's RX pad for a few ms at power-up. Confirm the receiver ignores it (no bind/boot mode change), and record what the analyzer shows.
+- [ ] The web UI loads at `http://192.168.4.1` from a phone and a laptop. Captive portal pop-up appears: Android ☐ iOS ☐ Windows ☐.
+- [ ] All six tabs render. The Live bars move with the sticks and the head. No console errors in the browser dev tools.
+
+## 2. Transparency and latency
+- [ ] HT master **off**: byte-compare the logic analyzer captures of D7 (RX→ESP) and D8 (ESP→FC). They must be identical apart from the delay.
+- [ ] **Added latency, cut-through, RX→FC**: from the end of each byte's stop bit on D7 to the start of the same byte on D8. min ____ avg ____ max ____ µs. Compare with the UI figure.
+- [ ] **Added latency, store-and-forward, RX→FC**: from the first byte of the RC frame on D7 to the first byte on D8. Expect about one frame time (~620 µs at 420 k). ____ µs.
+- [ ] **Telemetry FC→RX** (D9 → D6): added delay ____ µs, in both modes.
+- [ ] Repeat at 921600 and 1870000 baud if you use them.
+- [ ] The UI's `loops/s` and `max core-1 stall` stay sane during Wi-Fi activity (page open, several clients).
+- [ ] Watch for periodic latency spikes. The TinyUSB `usbd` task is unpinned at priority 24 and may occasionally run on core 1. The FreeRTOS tick also runs on core 1. Note what you see: ______.
+
+## 3. Failsafe (critical)
+- [ ] Unpowering or unplugging the ELRS receiver makes the FC enter **RX failsafe**. Check this in the Betaflight Receiver tab and the arming flags. The D8 line must be silent.
+- [ ] Turning off the transmitter gives the FC the ELRS failsafe behaviour you configured, exactly as without HT-Bridge.
+- [ ] Brief RX glitches (wiggle the connector): corrupted frames are rejected by the FC, never accepted as valid.
+
+## 4. Telemetry
+- [ ] LQ/RSSI show in the FC (Betaflight receiver/OSD).
+- [ ] Battery voltage, flight mode and GPS (if fitted) show on the radio's telemetry screen.
+- [ ] ELRS Lua script on the radio works (parameter frames pass through both ways).
+- [ ] The UI FC→RX counters show FLIGHT_MODE frames, and the Switches tab shows the flight-mode string.
+
+## 5. SBUS / head tracking
+- [ ] O4 outputs SBUS with your goggles/radio setup. The SBUS fps pill reads about the expected rate.
+- [ ] The **SBUS speed** setting matches the goggles setting: normal (100 k) ☐ / fast (200 k) ☐. With the wrong speed you see 0 fps and rising framing/parity errors.
+- [ ] **Which SBUS channels carry pitch/yaw/roll**: run *Detect SBUS channels*, then the per-axis Detect buttons. Result: pitch CH__ yaw CH__ roll CH__. The defaults assume 14/15/16 (1-based).
+- [ ] Direction of each axis. Set Reverse as needed.
+- [ ] Target channels are injected. In the Betaflight Receiver tab, the chosen AUX channels follow your head. Other channels are unaffected.
+- [ ] Guards: try to set a target on CH1–4, the arm channel, or a switch channel. The UI shows a clear error and nothing changes.
+
+## 6. Loss, park and switches
+- [ ] Unplug SBUS: the value holds for `sbus_hold`, then ramps smoothly to the park position over `ramp_ms`. Reconnect: it ramps back to live.
+- [ ] Goggles off or O4 failsafe flag: same behaviour.
+- [ ] Recenter switch: a rising edge recentres. *Clear recenter* in the UI undoes it. The recentre does not survive a reboot.
+- [ ] Disable switch: all axes ramp to park (out_center + park_offset), and ramp back when released.
+- [ ] Park offset moves the park position as configured and clamps at the output limits.
+- [ ] No step changes are visible in any of the above on the FC's receiver graph.
+
+## 7. Wi-Fi policy and recovery
+- [ ] Arm the FC (props off!). Wi-Fi switches off **immediately**: the AP disappears.
+- [ ] Disarm. Wi-Fi comes back after `on_delay` (2 s by default).
+- [ ] Arm, then switch the transmitter off (link lost while armed). Wi-Fi stays off until the link returns *and* shows disarmed.
+- [ ] Bench with the ELRS link never up: Wi-Fi comes on about 2 s after boot.
+- [ ] Hold BOOT for 3 s: the AP is forced on for 5 minutes, even while armed. The UI shows the remaining time.
+- [ ] While armed or latched, Save, OTA, factory reset, reboot and passthrough are refused (UI and CLI).
+
+## 8. Flash writes vs. the bridge
+On the ESP32-S3, any SPI-flash write parks core 1 for its duration.
+
+- [ ] **Save** while disarmed, with the link running: measure any gap on D8. Typical NVS write: ____ ms gap. Count the FC RX frame losses.
+- [ ] **OTA** while disarmed: the gaps during the upload are expected. Confirm the FC treats them as RX loss and nothing worse.
+- [ ] **Wi-Fi start** (first boot after flashing may write PHY calibration data to NVS): measure any gap.
+- [ ] The supervisor does not reset the device during any of the above (`max core-1 stall` in the UI).
+
+## 9. Receiver passthrough flashing
+See [PASSTHROUGH.md](PASSTHROUGH.md).
+- [ ] ELRS Configurator → Betaflight Passthrough → receiver flashed OK.
+- [ ] ELRS web flasher → Betaflight passthrough → receiver flashed OK.
+- [ ] Python `BFinitPassthrough.py` log shows `Serial RX config detected`, then `PASSTHROUGH DONE`, then `RESET TO BOOTLOADER`.
+- [ ] The UI shows the *Passthrough active* banner, and the FC sees no RC during flashing.
+- [ ] *Exit passthrough* (web) reboots the bridge, which comes back to normal operation.
+- [ ] Passthrough is refused while armed.
+
+## 10. Baud negotiation
+- [ ] With `crsf_use_negotiated_baud = ON` on the FC, the UI shows the negotiation warning. Turn it OFF and confirm a stable link.
+
+## 11. Robustness
+- [ ] Leave it running for 1 h with Wi-Fi off. Zero RX→FC CRC errors and zero UART overruns introduced by HT-Bridge.
+- [ ] Brownout: sag the 5 V supply. The device resets cleanly (brownout detector is enabled in the core's sdkconfig, level 7).
