@@ -163,7 +163,8 @@ selftest fault  selftest stall  (bench tests of the fail-silent path; refused wh
 - **Props off** for setup and testing. HT-Bridge is in the RC path.
 - HT-Bridge never generates RC frames. Make sure your FC failsafe works with
   HT-Bridge installed: unplug the receiver and confirm the FC enters failsafe.
-- Saving settings, OTA, factory reset, reboot and passthrough are refused while armed.
+- Saving settings, OTA, factory reset, reboot and receiver flashing (passthrough) are refused while armed.
+  The arm channel never affects the RC link itself: RX→FC forwarding runs the same armed or disarmed.
   Saving and factory reset are also refused during receiver passthrough.
   A reboot scheduled from the web UI waits if the aircraft arms before it fires.
 - **Flash writes stall the bridge.** On the ESP32-S3, any SPI-flash write
