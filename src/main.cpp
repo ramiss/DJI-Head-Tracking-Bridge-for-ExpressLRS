@@ -3,6 +3,7 @@
 // Core 1: the bridge loop only (bridge_core.cpp).
 // Core 0: everything else (Wi-Fi, web, USB CLI/passthrough, supervisor).
 #include <Arduino.h>
+#include <WiFi.h>
 
 #include "board_pins.h"
 #include "bridge/bridge_core.h"
@@ -89,6 +90,9 @@ static void systemTask(void*) {
                  ok ? d.armed : -1, ok ? (unsigned long)d.sbus_frames : 0ul, ok ? (unsigned long)d.rx2fc.bytes : 0ul,
                  ok ? d.fault_code : 0, wifi::isOn() ? "ON" : "off", wifi::ssid(), wifi::clientCount(),
                  (unsigned)ESP.getFreeHeap(), (unsigned long)supervisor::maxObservedStallMs());
+            if (wifi::isOn())
+                DIAG("wifi: mode=%d ch=%d txpower=%.1f dBm ip=%s mac=%s", (int)WiFi.getMode(), (int)WiFi.channel(),
+                     WiFi.getTxPower() / 4.0f, WiFi.softAPIP().toString().c_str(), WiFi.softAPmacAddress().c_str());
         }
 #endif
     }

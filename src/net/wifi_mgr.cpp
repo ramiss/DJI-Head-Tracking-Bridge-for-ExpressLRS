@@ -40,11 +40,14 @@ void turnOn() {
     // Starting Wi-Fi may write PHY calibration data to NVS (flash): only ever
     // done while disarmed (policy), see BENCH_TEST.md.
     supervisor::FlashGuard g;
-    WiFi.mode(WIFI_AP);
-    WiFi.softAPConfig(kApIp, kApIp, kMask);
+    bool ok_mode = WiFi.mode(WIFI_AP);
+    bool ok_cfg = WiFi.softAPConfig(kApIp, kApIp, kMask);
     const char* pw = c.wifi.password[0] ? c.wifi.password : nullptr;
-    WiFi.softAP(s_ssid, pw, c.wifi.channel, 0, 4);
-    WiFi.setTxPower((wifi_power_t)(int)(c.wifi.tx_power_dbm * 4.0f + 0.5f));
+    bool ok_ap = WiFi.softAP(s_ssid, pw, c.wifi.channel, 0, 4);
+    bool ok_pwr = WiFi.setTxPower((wifi_power_t)(int)(c.wifi.tx_power_dbm * 4.0f + 0.5f));
+    usb::log("wifi: mode=%d cfg=%d softAP=%d txpower=%d -> ch %d, %.1f dBm, ip %s, mac %s", ok_mode, ok_cfg, ok_ap,
+             ok_pwr, (int)WiFi.channel(), WiFi.getTxPower() / 4.0f, WiFi.softAPIP().toString().c_str(),
+             WiFi.softAPmacAddress().c_str());
     s_dns.setErrorReplyCode(DNSReplyCode::NoError);
     s_dns.start(53, "*", kApIp);
     s_on = true;
