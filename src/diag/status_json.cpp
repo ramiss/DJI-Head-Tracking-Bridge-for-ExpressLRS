@@ -124,6 +124,9 @@ size_t buildJson(char* buf, size_t cap) {
     sb["fe"] = s.sbus_uart_frame_err;
     sb["pe"] = s.sbus_uart_parity_err;
     sb["ovr"] = s.sbus_uart_overrun;
+    sb["baud"] = s.sbus_fast ? 200000 : 100000;  // actual (auto-detected) speed
+    sb["locked"] = (bool)s.sbus_locked;
+    sb["baud_switches"] = s.sbus_baud_switches;
 
     d["armed"] = (bool)s.armed;
     d["armed_sw"] = (bool)s.armed_switch;

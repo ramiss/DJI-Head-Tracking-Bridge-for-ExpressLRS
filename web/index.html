@@ -136,7 +136,7 @@ progress{width:100%}
     </div>
     <div class="card" id="tgtNote" style="margin-bottom:12px">
       <div><b>CRSF target</b> overwrites this channel: whatever the receiver sends on it is replaced before it reaches the FC.</div>
-      <div class="dim" style="margin-top:6px">HT-Bridge can add head-tracking channels beyond the range your ELRS link is set to carry. The receiver always sends the FC all 16 channel slots, and HT-Bridge fills in the target slot. There is no need to widen the channel range (switch mode) on your radio or receiver, and no need to increase resolution (a "Full" packet rate): HT-Bridge injects at full CRSF resolution, whatever the ELRS settings. Choose channel numbers your receiver is <b>not</b> currently sending: for example CH13 in Hybrid/Wide mode, or CH9–12 in 8ch Full mode.</div>
+      <div class="dim" style="margin-top:6px">HT-Bridge can add head-tracking channels beyond the range your ELRS link is set to carry. The receiver always sends the FC all 16 channel slots, and HT-Bridge fills in the target slot. There is no need to widen the channel range (switch mode) on your radio or receiver, and no need to increase resolution (a "Full" packet rate): HT-Bridge injects at full CRSF resolution, whatever the ELRS settings. The ELRS <b>packet rate</b> does matter for head-tracking latency: HT-Bridge can only inject when a receiver frame passes through, so a new head position waits on average half a packet interval (about 2 ms at 250 Hz, 1 ms at 500 Hz, 0.5 ms at 1000 Hz). Choose channel numbers your receiver is <b>not</b> currently sending: for example CH13 in Hybrid/Wide mode, or CH9–12 in 8ch Full mode.</div>
       <div id="tgtWarn"></div>
     </div>
     <div class="grid" id="axes"></div>
@@ -156,7 +156,7 @@ progress{width:100%}
     <div class="card"><h2>Serial</h2>
       <div class="f"><label>CRSF baud (both sides)</label><select data-k="link.crsf_baud" data-num="1" id="baudSel"></select></div>
       <div class="f"><label>Bridge mode</label><select data-k="link.bridge_mode"><option value="cut_through">Cut-through (lowest latency)</option><option value="store_forward">Store-and-forward</option></select></div>
-      <div class="f"><label>SBUS speed</label><select data-k="link.sbus_fast" data-bool="1"><option value="false">Normal (100000)</option><option value="true">Fast (200000)</option></select></div>
+      <div class="f"><label>SBUS speed</label><select data-k="link.sbus_fast" data-bool="1"><option value="false">Auto-detect, try normal (100000) first</option><option value="true">Auto-detect, try fast (200000) first</option></select></div>
       <p class="dim">The receiver and the FC must both use this baud. Cut-through needs equal baud on both sides, which a single setting guarantees. Disable CRSF baud negotiation on the FC (<span class="mono">crsf_use_negotiated_baud = OFF</span>). SBUS speed must match the goggles setting.</p>
     </div>
     <div class="card"><h2>Baud negotiation monitor</h2><table id="negT"></table></div>
@@ -398,7 +398,7 @@ function render(){
   const stCls={live:"ok",parked:"warn","sbus-lost":"bad",disabled:"","no-target":""};
   let p=pill(`ELRS ${st.link.up?"UP":"down"} · ${st.link.fps} fps`,st.link.up?"ok":"bad");
   const sbf=st.sbus_st, sbok=sbf.age_ms>=0&&sbf.age_ms<200&&!(sbf.flags&8);
-  p+=pill(`SBUS ${sbf.fps} fps${sbf.flags&4?" · frame-lost":""}${sbf.flags&8?" · FAILSAFE":""}`,sbok?"ok":"bad");
+  p+=pill(`SBUS ${sbf.baud===200000?"200k (fast)":"100k"} · ${sbf.fps} fps${sbf.flags&4?" · frame-lost":""}${sbf.flags&8?" · FAILSAFE":""}`,sbok?"ok":"bad");
   p+=pill(st.armed?"ARMED":(st.armed_latched?"armed (link lost)":"disarmed"),st.armed||st.armed_latched?"bad":"ok");
   st.axes.forEach((a,i)=>p+=pill(`${AX[i]}: ${a.state}`,stCls[a.state]));
   if(st.pt.active)p+=pill("RX FLASHING MODE","bad");
@@ -411,7 +411,7 @@ function render(){
   $("#latT").innerHTML=row("mode",L.mode)+row("frames",L.n)+(L.n?row("min / avg / max",`${L.min} / ${L.avg} / ${L.max} µs`)+row("p99",`${L.p99} µs`)+row("worst byte avg / max",`${L.worst_avg} / ${L.worst_max} µs`):"")+
     `<tr><td colspan="2" class="dim" style="font-size:12px">Time from reading the RC frame's last byte to writing the corresponding output byte (CPU cycle counter). The worst byte includes the hold time in store-and-forward mode. UART wire time is not included; measure that with a logic analyzer.</td></tr>`;
   $("#dirA").innerHTML=row("RC to FC: longest gap",st.link.gap_max_ms+" ms")+row("RC gaps > 50 ms / > 100 ms",`${st.link.gaps50} / ${st.link.gaps100}`)+dirTable(st.dirs.rx2fc);$("#dirB").innerHTML=dirTable(st.dirs.fc2rx);
-  $("#sbT").innerHTML=row("frames",sbf.frames)+row("frame-lost flags",sbf.lost_flags)+row("failsafe flags",sbf.failsafe_flags)+row("last frame age",sbf.age_ms<0?"never":sbf.age_ms+" ms")+row("resyncs",sbf.resyncs)+row("UART framing / parity / overrun",`${sbf.fe} / ${sbf.pe} / ${sbf.ovr}`);
+  $("#sbT").innerHTML=row("speed (auto-detected)",`${sbf.baud===200000?"200000 (fast)":"100000 (normal)"} · ${sbf.locked?"confirmed":"searching…"}`)+row("frame rate",sbf.fps?`${sbf.fps} fps (every ${(1000/sbf.fps).toFixed(1)} ms)`:"—")+row("speed changes",sbf.baud_switches)+row("frames",sbf.frames)+row("frame-lost flags",sbf.lost_flags)+row("failsafe flags",sbf.failsafe_flags)+row("last frame age",sbf.age_ms<0?"never":sbf.age_ms+" ms")+row("resyncs",sbf.resyncs)+row("UART framing / parity / overrun",`${sbf.fe} / ${sbf.pe} / ${sbf.ovr}`);
   // HT cards
   st.axes.forEach((a,i)=>{const n=AX[i];const e=$("#st_"+n);if(!e)return;e.textContent=a.state+(a.blend&&a.blend<100?` (${a.blend}%)`:"");e.className="pill "+(stCls[a.state]||"");
     $("#vals_"+n).textContent=`in ${a.in||"-"} → live ${a.live} → out ${a.out} µs${a.rc?` · rc ${a.rc}`:""}`;

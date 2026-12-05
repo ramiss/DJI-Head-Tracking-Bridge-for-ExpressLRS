@@ -119,7 +119,10 @@ struct LiveSnapshot {
     uint32_t rc_gaps_over_100ms;
 
     uint8_t safe_mode;           // 1 = HT forced off after repeated fault restarts
-    uint8_t _pad1[3];
+    uint8_t sbus_fast;           // actual SBUS speed: 1 = 200000, 0 = 100000 (auto-detected)
+    uint8_t sbus_locked;         // 1 = speed confirmed by valid frames
+    uint8_t _pad1;
+    uint32_t sbus_baud_switches; // auto-detection speed changes since boot
 };
 
 static_assert(sizeof(LiveSnapshot) % 4 == 0, "LiveSnapshot must be word sized");

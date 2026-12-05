@@ -102,7 +102,7 @@ pio test -e native                  # host unit tests
 2. Join the Wi-Fi network **`HTBridge-XXXX`** (password **`htbridge`**). The
    setup page should open by itself. If not, browse to **http://192.168.4.1**.
 3. **Link / Serial:** set the CRSF baud to match your receiver and FC
-   (default 420000). Set the SBUS speed to match the goggles.
+   (default 420000). The SBUS speed is detected automatically (normal 100000 or fast 200000).
 4. **Live:** check that the ELRS bars follow your sticks and that SBUS frames
    arrive (the SBUS pill is green).
 5. **Head Tracking → Detect SBUS channels.** Move your head for 5 s, then use
@@ -131,8 +131,10 @@ pio test -e native                  # host unit tests
   16 channel slots in every RC frame, in every switch mode. HT-Bridge writes the head-tracking
   value into the target slot of each frame, at full CRSF resolution, from the O4's SBUS.
   You do not need a 12ch/16ch switch mode or a "Full" packet rate for the target channels.
-  The head-tracking update rate equals the packet rate (HT-Bridge never creates frames);
-  100 Hz or more is plenty.
+  The head-tracking update rate equals the packet rate (HT-Bridge never creates frames).
+  The **packet rate does affect head-tracking latency**: a new head position waits for the next
+  receiver frame, on average half a packet interval (about 2 ms at 250 Hz, 1 ms at 500 Hz,
+  0.5 ms at 1000 Hz).
 - **A CRSF target is overwritten**: whatever the receiver sends on it never reaches the FC.
   What the receiver puts in each slot (checked in the ELRS 3.6.4 and 4.1.0 receiver source):
 
@@ -156,7 +158,10 @@ pio test -e native                  # host unit tests
 ## DJI goggles settings
 
 - Enable head tracking output on the O4 S.Bus wire.
-- Set SBUS **normal or fast** to match HT-Bridge's **SBUS speed** setting.
+- SBUS **normal or fast**: either works. HT-Bridge detects the speed. If bytes arrive but no
+  valid frames for 0.3 s, it tries the other speed. It uses the SBUS values only after 3 valid
+  frames in a row. The detected speed and frame rate are on the **Live** page (SBUS card).
+  Fast SBUS halves the time a frame takes on the wire (3 ms → 1.5 ms).
 
 ## Receiver flashing mode (ESP32 USB emulates Betaflight passthrough)
 

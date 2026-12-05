@@ -40,7 +40,7 @@ goggles, a logic analyzer (≥ 8 MHz sample rate for 420 kbaud; ≥ 24 MHz for
 
 ## 5. SBUS / head tracking
 - [ ] O4 outputs SBUS with your goggles/radio setup. The SBUS fps pill reads about the expected rate.
-- [ ] The **SBUS speed** setting matches the goggles setting: normal (100 k) ☐ / fast (200 k) ☐. With the wrong speed you see 0 fps and rising framing/parity errors.
+- [ ] **SBUS speed auto-detection**: goggles on normal: Live → SBUS card shows *100000 (normal) · confirmed*. Switch the goggles to fast: within about 1 s it shows *200000 (fast) · confirmed* and *speed changes* goes up by 1. Frame rate normal: ______ fps, fast: ______ fps. With the O4 unplugged, the speed never changes.
 - [ ] **Which SBUS channels carry pitch/yaw/roll**: run *Detect SBUS channels*, then the per-axis Detect buttons. Result: pitch CH__ yaw CH__ roll CH__. The defaults assume 14/15/16 (1-based).
 - [ ] Direction of each axis. Set Reverse as needed.
 - [ ] Target channels are injected. In the Betaflight Receiver tab, the chosen AUX channels follow your head. Other channels are unaffected.

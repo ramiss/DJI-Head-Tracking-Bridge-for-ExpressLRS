@@ -28,6 +28,7 @@
 #include "board_pins.h"
 #include "bridge/crsf_engine.h"
 #include "bridge/frame_observer.h"
+#include "bridge/sbus_autobaud.h"
 #include "diag/fault.h"
 #include "diag/seqlock.h"
 #include "driver/gpio.h"
@@ -106,7 +107,7 @@ struct Core1 {
     const Config* cfg = nullptr;
     uint32_t cfg_gen = 0;
     uint32_t applied_baud = 0;
-    int applied_sbus_fast = -1;
+    int applied_sbus_fast = -1;  // config's SBUS start speed last applied
 
     RcPatchEngine eng;
     CrsfFramer tlm;
@@ -132,6 +133,8 @@ struct Core1 {
     uint32_t crsf_gap_us = 200;
     uint32_t sbus_gap_us = 500;
     bool sb_gap = false;
+    SbusAutoBaud sb_auto;      // actual SBUS speed (auto-detected)
+    uint32_t sb_activity = 0;  // SBUS bytes + UART error events (detection input)
 
     // latency
     uint32_t frame_t0 = 0;
@@ -306,6 +309,15 @@ static void uartSetup(uart_port_t num, int tx, int rx, uint32_t baud, uart_parit
 
 static uint32_t sbusBaud(bool fast) { return fast ? 200000 : 100000; }
 
+// Switch the SBUS UART speed (auto-detection or config). Drops any partial frame.
+static void applySbusBaud(bool fast) {
+    uart_set_baudrate((uart_port_t)UART_NUM_SBUS, sbusBaud(fast));
+    uart_ll_rxfifo_rst(U_SB);
+    c1.sbus.reset();
+    c1.sb_gap = true;
+    c1.sbus_gap_us = fast ? 300 : 500;
+}
+
 // Called only between frames.
 static void applyUartConfig(const Config& c) {
     if (c.crsf_baud != c1.applied_baud && !c1.pt) {
@@ -315,17 +327,18 @@ static void applyUartConfig(const Config& c) {
         c1.q_fc.h = c1.q_fc.t = 0;
         c1.q_rx.h = c1.q_rx.t = 0;
     }
+    // The configured SBUS speed is where auto-detection starts; detection may
+    // change the actual speed later. Only a config change restarts it.
     int fast = c.sbus_fast ? 1 : 0;
     if (fast != c1.applied_sbus_fast) {
-        uart_set_baudrate((uart_port_t)UART_NUM_SBUS, sbusBaud(c.sbus_fast));
         c1.applied_sbus_fast = fast;
-        c1.sbus.reset();
+        c1.sb_auto.start(c.sbus_fast, c1.now_ms);
+        applySbusBaud(c.sbus_fast);
     }
     // Inter-frame gap thresholds: ~8 byte times (min 50 us) for CRSF, a few
     // byte times for SBUS (frames are >= 4 ms apart).
     uint32_t byte_us = 10u * 1000000u / c.crsf_baud + 1;
     c1.crsf_gap_us = byte_us * 8 < 50 ? 50 : byte_us * 8;
-    c1.sbus_gap_us = c.sbus_fast ? 300 : 500;
 }
 
 static HTB_IRAM void adoptConfigIfIdle() {
@@ -507,10 +520,12 @@ static HTB_IRAM void sbusIn() {
     if (n > sizeof(in)) n = sizeof(in);
     uart_ll_read_rxfifo(U_SB, in, n);
     c1.sb_last_us = c1.now_us;
+    c1.sb_activity += n;
     for (uint32_t i = 0; i < n; i++) {
         bool gap = c1.sb_gap;
         c1.sb_gap = false;
         if (!c1.sbus.feed(in[i], gap)) continue;
+        if (!c1.sb_auto.onFrame(c1.now_ms)) continue;  // speed not confirmed yet
         const SbusFrame& f = c1.sbus.frame();
         if (f.flags & sbus::FLAG_FRAME_LOST) c1.work.sbus_frame_lost_flags++;
         if (f.flags & sbus::FLAG_FAILSAFE) c1.work.sbus_failsafe_flags++;
@@ -548,6 +563,7 @@ static HTB_IRAM void checkUartErrors() {
         if (r & UART_INTR_RXFIFO_OVF) c1.work.sbus_uart_overrun++;
         if (r & UART_INTR_FRAM_ERR) c1.work.sbus_uart_frame_err++;
         if (r & UART_INTR_PARITY_ERR) c1.work.sbus_uart_parity_err++;
+        if (r & (UART_INTR_FRAM_ERR | UART_INTR_PARITY_ERR)) c1.sb_activity += 8;  // wrong speed looks like this
         uart_ll_clr_intsts_mask(U_SB, r);
     }
 }
@@ -634,6 +650,9 @@ static HTB_IRAM void publish() {
     w.baud_fc_accepted = c1.bn.last_accepted;
     w.pt_baud = g_pt_baud.load(std::memory_order_relaxed);
     w.safe_mode = c1.safe_mode ? 1 : 0;
+    w.sbus_fast = c1.sb_auto.fast() ? 1 : 0;
+    w.sbus_locked = c1.sb_auto.locked() ? 1 : 0;
+    w.sbus_baud_switches = c1.sb_auto.switches();
     g_snap.write(w);
 }
 
@@ -755,6 +774,7 @@ static void HTB_IRAM bridgeTask(void*) {
         if ((c1.now_us - c1.last_ht_us) >= 1000) {
             c1.last_ht_us = c1.now_us;
             rwdtService();
+            if (!c1.pt && c1.sb_auto.tick(c1.now_ms, c1.sb_activity)) applySbusBaud(c1.sb_auto.fast());
             handleCommands();
             htRefresh();
         }
@@ -827,6 +847,8 @@ void start(const Config& initial, bool safe_mode) {
               UART_PARITY_EVEN, UART_STOP_BITS_2, true);
     c1.applied_baud = initial.crsf_baud;
     c1.applied_sbus_fast = initial.sbus_fast ? 1 : 0;
+    c1.sb_auto.start(initial.sbus_fast, 0);
+    c1.sbus_gap_us = initial.sbus_fast ? 300 : 500;
 
     xTaskCreatePinnedToCore(bridgeTask, "bridge", 4096, nullptr, configMAX_PRIORITIES - 1, nullptr, 1);
 }

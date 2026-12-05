@@ -7,6 +7,7 @@
 #include <unity.h>
 
 #include "bridge/crsf_engine.h"
+#include "bridge/sbus_autobaud.h"
 #include "config/config_model.h"
 #include "diag/fault.h"
 #include "ht/ht_processor.h"
@@ -386,6 +387,88 @@ void test_ht_output_within_limits_for_random_inputs() {
     }
 }
 
+
+// ---- SBUS speed auto-detection ------------------------------------------------
+// Simulated line: every 7 ms either a valid frame (right speed) or 25 garbage
+// bytes (wrong speed), or nothing (O4 off). Steps of 1 ms like the bridge loop.
+struct SbusSim {
+    SbusAutoBaud ab;
+    uint32_t now = 1000, act = 0, delivered = 0, switches_seen = 0;
+    void run(uint32_t ms, int line_fast /* -1 = silent */) {
+        for (uint32_t i = 0; i < ms; i++) {
+            now++;
+            if (line_fast >= 0 && now % 7 == 0) {
+                act += 25;
+                if ((int)ab.fast() == line_fast && ab.onFrame(now)) delivered++;
+            }
+            if (ab.tick(now, act)) switches_seen++;
+        }
+    }
+};
+
+void test_sbus_autobaud_stays_on_right_speed() {
+    SbusSim s;
+    s.ab.start(false, s.now);
+    s.run(2000, 0);
+    TEST_ASSERT_FALSE(s.ab.fast());
+    TEST_ASSERT_TRUE(s.ab.locked());
+    TEST_ASSERT_EQUAL_UINT32(0, s.ab.switches());
+    TEST_ASSERT_TRUE(s.delivered > 250);
+}
+
+void test_sbus_autobaud_finds_fast_and_confirms_before_use() {
+    SbusSim s;
+    s.ab.start(false, s.now);
+    s.run(SbusAutoBaud::kWindowMs + 5, 1);  // O4 sends fast SBUS
+    TEST_ASSERT_TRUE(s.ab.fast());
+    TEST_ASSERT_EQUAL_UINT32(1, s.ab.switches());
+    TEST_ASSERT_EQUAL_UINT32(0, s.delivered);
+    s.run(2000, 1);
+    TEST_ASSERT_TRUE(s.ab.locked());
+    TEST_ASSERT_EQUAL_UINT32(1, s.ab.switches());  // stays
+    // The first kConfirmFrames frames were held back, the rest delivered.
+    TEST_ASSERT_TRUE(s.delivered > 250);
+}
+
+void test_sbus_autobaud_silent_line_never_switches() {
+    SbusSim s;
+    s.ab.start(true, s.now);
+    s.run(10000, -1);
+    TEST_ASSERT_TRUE(s.ab.fast());
+    TEST_ASSERT_EQUAL_UINT32(0, s.ab.switches());
+}
+
+void test_sbus_autobaud_locked_survives_o4_reboot() {
+    SbusSim s;
+    s.ab.start(false, s.now);
+    s.run(1000, 0);
+    s.run(5000, -1);  // O4 off for 5 s: no activity, no switch
+    TEST_ASSERT_EQUAL_UINT32(0, s.ab.switches());
+    uint32_t d = s.delivered;
+    s.run(100, 0);
+    TEST_ASSERT_EQUAL_UINT32(0, s.ab.switches());
+    TEST_ASSERT_TRUE(s.delivered > d);  // used again at once (still confirmed)
+}
+
+void test_sbus_autobaud_follows_speed_change() {
+    SbusSim s;
+    s.ab.start(false, s.now);
+    s.run(1000, 0);
+    s.run(2000, 1);  // O4 switched to fast SBUS
+    TEST_ASSERT_TRUE(s.ab.fast());
+    TEST_ASSERT_TRUE(s.ab.locked());
+    TEST_ASSERT_EQUAL_UINT32(1, s.ab.switches());
+}
+
+void test_sbus_autobaud_single_lucky_frame_not_used() {
+    SbusAutoBaud ab;
+    ab.start(false, 0);
+    TEST_ASSERT_FALSE(ab.onFrame(10));
+    TEST_ASSERT_FALSE(ab.onFrame(500));  // too far apart: not consecutive
+    TEST_ASSERT_FALSE(ab.onFrame(900));
+    TEST_ASSERT_FALSE(ab.locked());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_boot_garbage_record_power_on);
@@ -395,6 +478,12 @@ int main(int, char**) {
     RUN_TEST(test_boot_deliberate_restart_and_power_cycle_leave_safe_mode);
     RUN_TEST(test_boot_crash_locks_wifi_until_power_or_deliberate_restart);
     RUN_TEST(test_boot_record_flags_are_sealed);
+    RUN_TEST(test_sbus_autobaud_stays_on_right_speed);
+    RUN_TEST(test_sbus_autobaud_finds_fast_and_confirms_before_use);
+    RUN_TEST(test_sbus_autobaud_silent_line_never_switches);
+    RUN_TEST(test_sbus_autobaud_locked_survives_o4_reboot);
+    RUN_TEST(test_sbus_autobaud_follows_speed_change);
+    RUN_TEST(test_sbus_autobaud_single_lucky_frame_not_used);
     RUN_TEST(test_boot_brownout_and_unknown_do_not_change_count);
     RUN_TEST(test_boot_healthy_uptime_clears_count);
     RUN_TEST(test_boot_corrupted_record_detected);
