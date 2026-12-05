@@ -8,15 +8,11 @@
 #pragma once
 
 // --- ELRS receiver side (UART1) -------------------------------------------
-// Note: GPIO43 (D6) is UART0 TX for the boot ROM, which prints a banner on it
-// at every reset before the firmware runs. D6 is an input here (from the
-// receiver's TX), so both drive the wire briefly at boot: use a 1 kOhm series
-// resistor in that wire.
 #ifndef PIN_RX_CRSF_IN
-#define PIN_RX_CRSF_IN 43   // D6: ELRS RX "TX" pad -> ESP (RC frames, link stats)
+#define PIN_RX_CRSF_IN 44   // D7: ELRS RX "TX" pad -> ESP (RC frames, link stats)
 #endif
 #ifndef PIN_RX_CRSF_OUT
-#define PIN_RX_CRSF_OUT 44  // D7: ESP -> ELRS RX "RX" pad (telemetry)
+#define PIN_RX_CRSF_OUT 43  // D6: ESP -> ELRS RX "RX" pad (telemetry)
 #endif
 #ifndef UART_NUM_RX_SIDE
 #define UART_NUM_RX_SIDE 1
@@ -24,10 +20,10 @@
 
 // --- Flight controller side (UART2) ----------------------------------------
 #ifndef PIN_FC_CRSF_OUT
-#define PIN_FC_CRSF_OUT 8   // D9: ESP -> FC serial-RX "RX" pad (RC frames)
+#define PIN_FC_CRSF_OUT 7   // D8: ESP -> FC serial-RX "RX" pad (RC frames)
 #endif
 #ifndef PIN_FC_CRSF_IN
-#define PIN_FC_CRSF_IN 7    // D8: FC serial-RX "TX" pad -> ESP (telemetry)
+#define PIN_FC_CRSF_IN 8    // D9: FC serial-RX "TX" pad -> ESP (telemetry)
 #endif
 #ifndef UART_NUM_FC_SIDE
 #define UART_NUM_FC_SIDE 2

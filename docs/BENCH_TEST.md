@@ -14,22 +14,21 @@ goggles, a logic analyzer (≥ 8 MHz sample rate for 420 kbaud; ≥ 24 MHz for
 - [ ] Wiring matches the README table, with a common GND.
 - [ ] At power-up the LED gives a short flash every 2 s (no link). It turns solid once the link is up and SBUS frames arrive.
 - [ ] The USB CLI `status` reports `boot->bridge` time. Record it: ______ µs.
-- [ ] The ESP32 ROM boot banner goes out on D6 (GPIO43 = UART0 TX at reset), which is wired to the receiver's **TX** pad: both drive the wire until HT-Bridge makes D6 an input. With the 1 kΩ series resistor fitted, check on the analyzer how long the overlap lasts (______ ms) and that the receiver keeps running and RC reaches the FC normally once the bridge starts.
-- [ ] **D6 released after boot:** receiver disconnected, put a 10 kΩ resistor from D6 to GND. After boot D6 must read about 0 V (the ESP only has its weak internal pull-up, if any; it must not drive the pin). If it reads 3.3 V, the ESP is still driving D6: stop and report.
+- [ ] The ESP32 ROM boot banner goes out on D6 (GPIO43 = UART0 TX at reset) towards the receiver's RX pad for a few ms at power-up. Confirm the receiver ignores it (no bind/boot mode change), and record what the analyzer shows.
 - [ ] The web UI loads at `http://192.168.4.1` from a phone and a laptop. No captive-portal pop-up appears (by design: open `http://192.168.4.1` yourself). The phone may report "no internet" for this network; choose to stay connected.
 - [ ] All six tabs render. The Live bars move with the sticks and the head. No console errors in the browser dev tools.
 
 ## 2. Transparency and latency
-- [ ] HT master **off**: byte-compare the logic analyzer captures of D6 (RX→ESP) and D9 (ESP→FC). They must be identical apart from the delay.
-- [ ] **Added latency, cut-through, RX→FC**: from the end of each byte's stop bit on D6 to the start of the same byte on D9. min ____ avg ____ max ____ µs. Compare with the UI figure.
-- [ ] **Added latency, store-and-forward, RX→FC**: from the first byte of the RC frame on D6 to the first byte on D9. Expect about one frame time (~620 µs at 420 k). ____ µs.
-- [ ] **Telemetry FC→RX** (D8 → D7): added delay ____ µs, in both modes.
+- [ ] HT master **off**: byte-compare the logic analyzer captures of D7 (RX→ESP) and D8 (ESP→FC). They must be identical apart from the delay.
+- [ ] **Added latency, cut-through, RX→FC**: from the end of each byte's stop bit on D7 to the start of the same byte on D8. min ____ avg ____ max ____ µs. Compare with the UI figure.
+- [ ] **Added latency, store-and-forward, RX→FC**: from the first byte of the RC frame on D7 to the first byte on D8. Expect about one frame time (~620 µs at 420 k). ____ µs.
+- [ ] **Telemetry FC→RX** (D9 → D6): added delay ____ µs, in both modes.
 - [ ] Repeat at 921600 and 1870000 baud if you use them.
 - [ ] The UI's `loops/s` and `max core-1 stall` stay sane during Wi-Fi activity (page open, several clients).
 - [ ] Watch for periodic latency spikes. The TinyUSB `usbd` task is unpinned at priority 24 and may occasionally run on core 1. The FreeRTOS tick also runs on core 1. Note what you see: ______.
 
 ## 3. Failsafe (critical)
-- [ ] Unpowering or unplugging the ELRS receiver makes the FC enter **RX failsafe**. Check this in the Betaflight Receiver tab and the arming flags. The D9 line must be silent.
+- [ ] Unpowering or unplugging the ELRS receiver makes the FC enter **RX failsafe**. Check this in the Betaflight Receiver tab and the arming flags. The D8 line must be silent.
 - [ ] Turning off the transmitter gives the FC the ELRS failsafe behaviour you configured, exactly as without HT-Bridge.
 - [ ] Brief RX glitches (wiggle the connector): corrupted frames are rejected by the FC, never accepted as valid.
 
@@ -69,7 +68,7 @@ goggles, a logic analyzer (≥ 8 MHz sample rate for 420 kbaud; ≥ 24 MHz for
 ## 8. Flash writes vs. the bridge
 On the ESP32-S3, any SPI-flash write parks core 1 for its duration.
 
-- [ ] **Save** while disarmed, with the link running: measure any gap on D9. Typical NVS write: ____ ms gap. Count the FC RX frame losses.
+- [ ] **Save** while disarmed, with the link running: measure any gap on D8. Typical NVS write: ____ ms gap. Count the FC RX frame losses.
 - [ ] **OTA** while disarmed: the gaps during the upload are expected. Confirm the FC treats them as RX loss and nothing worse.
 - [ ] **Wi-Fi start** (first boot after flashing may write PHY calibration data to NVS): measure any gap.
 - [ ] The supervisor does not reset the device during any of the above (`max core-1 stall` in the UI).
@@ -93,25 +92,25 @@ See [PASSTHROUGH.md](PASSTHROUGH.md).
 - [ ] Brownout: sag the 5 V supply. The device resets cleanly (brownout detector is enabled in the core's sdkconfig, level 7).
 
 ## 12. Fail-silent and watchdogs (critical)
-Use the logic analyzer on **D9** (HT-Bridge → FC) and watch the Betaflight
+Use the logic analyzer on **D8** (HT-Bridge → FC) and watch the Betaflight
 Receiver tab / arming flags. Run the CLI over USB (log on shows the reset
 reason at boot).
 
-- [ ] **Injected fault**: selftest fault. D9 goes **idle-high immediately**. No partial frames follow, except at most one cut-off byte. The FC shows RX failsafe. The bridge restarts, and RC returns.
-- [ ] Gap on D9 from the fault to the first frame after the restart: ______ ms. Confirm that D9 stays **high** (not floating, not low) for the whole gap. That proves the pad hold survives the reset.
+- [ ] **Injected fault**: selftest fault. D8 goes **idle-high immediately**. No partial frames follow, except at most one cut-off byte. The FC shows RX failsafe. The bridge restarts, and RC returns.
+- [ ] Gap on D8 from the fault to the first frame after the restart: ______ ms. Confirm that D8 stays **high** (not floating, not low) for the whole gap. That proves the pad hold survives the reset.
 - [ ] After the restart, the web UI shows *Last restart was caused by a fault: self-test*, and status shows Last reset: fault: self-test (injected).
-- [ ] **Stall watchdog**: selftest stall. The bridge loop freezes. Within about 50 ms D9 goes high and the device restarts. Last reset: fault: bridge loop stalled.
+- [ ] **Stall watchdog**: selftest stall. The bridge loop freezes. Within about 50 ms D8 goes high and the device restarts. Last reset: fault: bridge loop stalled.
 - [ ] **Safe mode**: run selftest fault three times in a row (each within 60 s of boot). The third boot is in **safe mode**: red banner, LED double-flash, HT channels pass through unmodified (check in the Betaflight Receiver tab). Power-cycle: back to normal.
 - [ ] Healthy-uptime reset: selftest fault once, wait more than 60 s, then selftest fault twice more. **No** safe mode (the count was cleared).
 - [ ] selftest is refused while armed (props off!).
-- [ ] **Hardware watchdog (independent of core 0)**: `selftest wdt`. The bridge keeps forwarding but stops feeding the RTC watchdog. Within about **0.5 s** the chip resets. Last reset: *fault: watchdog reset*. Gap on D9: ______ ms.
+- [ ] **Hardware watchdog (independent of core 0)**: `selftest wdt`. The bridge keeps forwarding but stops feeding the RTC watchdog. Within about **0.5 s** the chip resets. Last reset: *fault: watchdog reset*. Gap on D8: ______ ms.
 - [ ] After that reset, Wi-Fi does **not** come back by itself (UI: *Wi-Fi after crash: BOOT button only*). Hold BOOT 3 s: the AP comes on. Power-cycle: Wi-Fi is back to normal.
 - [ ] **Crash restart time**: run the soak rig (SOAK_TEST.md), then `selftest panic` on the USB CLI. Rig's max RC gap = crash-to-RC time: ______ ms. Compare with Betaflight `failsafe_delay` (CLI, units of 0.1 s): the gap should be well inside it. Repeat with `selftest fault`: ______ ms.
 - [ ] Boot log / UI after the first flash of this version: no errors about the removed core-dump partition, and the saved config is still there (*config source: nvs*).
 - [ ] **Safe mode without flash**: change a setting (e.g. a deadband) without saving, then `selftest fault` three times. In safe mode, *config source* reads *rtc copy (safe mode)* and the unsaved setting is still in effect.
 - [ ] **Task watchdog while armed**: not directly testable from the CLI. Confirm that arming and disarming (§7) causes no restarts. The soak rig's `--arm-cycle` does this for an hour.
-- [ ] **Reset paths not under our control**: during a crash (panic) the pad hold is *not* applied. Note what D9 does during a panic reset (needs a debug build or a deliberate crash): ______. With the pad floating, the FC's RX pull-up decides what it sees. Check whether your FC enables one.
-- [ ] Normal reboot (UI / CLI `reboot`): D9 stays high through the reboot gap as well.
+- [ ] **Reset paths not under our control**: during a crash (panic) the pad hold is *not* applied. Note what D8 does during a panic reset (needs a debug build or a deliberate crash): ______. With the pad floating, the FC's RX pull-up decides what it sees. Check whether your FC enables one.
+- [ ] Normal reboot (UI / CLI `reboot`): D8 stays high through the reboot gap as well.
 - [ ] 1 h soak (as in §11): no fault restarts. Last reset is still power on.
 - [ ] Head-tracking loss (unplug SBUS) does **not** trigger a fault: the axes hold, then park, and RC keeps flowing.
 
