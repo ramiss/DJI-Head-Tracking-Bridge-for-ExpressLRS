@@ -153,6 +153,10 @@ struct Core1 {
     uint32_t fc_q_tail = 0;   // last seen FC queue tail, for TX stall detection
     uint32_t fc_q_move_us = 0;
 
+    // RC frame gap statistics (towards the FC)
+    uint32_t last_rc_out_us = 0;
+    bool have_rc_out = false;
+
     LiveSnapshot work;
 };
 
@@ -380,6 +384,14 @@ static HTB_IRAM void rxToFc() {
         const CrsfFramer& f = c1.eng.framer();
         countFrame(c1.work.rx2fc, f.frame(), r.crc_ok);
         if (r.is_rc) {
+            if (c1.have_rc_out) {
+                const uint32_t gap = c1.now_us - c1.last_rc_out_us;
+                if (gap > c1.work.rc_gap_max_us) c1.work.rc_gap_max_us = gap;
+                if (gap > 50000) c1.work.rc_gaps_over_50ms++;
+                if (gap > 100000) c1.work.rc_gaps_over_100ms++;
+            }
+            c1.last_rc_out_us = c1.now_us;
+            c1.have_rc_out = true;
             // Added latency: input last (CRC) byte read -> corresponding output byte written.
             uint32_t lat = t_w - t_read;
             uint32_t worst = saf ? (t_w - c1.frame_t0) : c1.ct_worst;
@@ -513,6 +525,8 @@ static HTB_IRAM void resetStats() {
     w.sbus_uart_frame_err = w.sbus_uart_parity_err = w.sbus_uart_overrun = 0;
     w.pt_bytes_to_rx = w.pt_bytes_from_rx = 0;
     w.pt_rx_drops = w.pt_rx_overruns = 0;
+    w.rc_gap_max_us = w.rc_gaps_over_50ms = w.rc_gaps_over_100ms = 0;
+    c1.have_rc_out = false;  // the next gap starts from the next frame
 }
 
 static HTB_IRAM void handleCommands() {

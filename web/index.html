@@ -52,6 +52,19 @@ input[type=range]{padding:0}
 .mono{font-family:ui-monospace,Consolas,monospace}
 .dim{color:var(--dim)}
 .ax{border-left:4px solid var(--ht)}
+/* range readout: blue limits, red centre, green band, live marker */
+.rm{margin:2px 0 10px}
+.rm .hd{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-bottom:2px}
+.rm .hd b{color:var(--fg);font-weight:600}
+.rm .tk{position:relative;height:22px}
+.rm .ln{position:absolute;left:0;right:0;top:10px;height:2px;background:#5a606c}
+.rm .bd{position:absolute;top:7px;height:8px;background:#7fd36b;border:1px solid #3d8f33;border-radius:2px}
+.rm .lo,.rm .hi{position:absolute;top:2px;width:6px;height:18px;margin-left:-3px;background:#4a6cff;border:1px solid #2236a8;border-radius:2px}
+.rm .ct{position:absolute;top:2px;width:6px;height:18px;margin-left:-3px;background:#e02424;border:1px solid #7a0d0d;border-radius:1px}
+.rm .pk{position:absolute;top:0;width:0;height:22px;margin-left:-1px;border-left:2px dashed var(--warn)}
+.rm .ps{position:absolute;top:-2px;width:10px;height:26px;margin-left:-5px;background:#fff;border:2px solid var(--ht);border-radius:3px;box-shadow:0 0 4px #000}
+.rm .gh{position:absolute;top:3px;width:4px;height:16px;margin-left:-2px;background:var(--ht);opacity:.45;border-radius:2px}
+.rm.off .bd{background:#55605a;border-color:#3b423d}.rm.off .ps{border-color:var(--dim)}
 .meter{height:8px;background:var(--panel2);border-radius:4px;position:relative;margin:4px 0 8px}
 .meter i{position:absolute;top:-3px;width:3px;height:14px;background:var(--ht);border-radius:2px}
 .meter s{position:absolute;top:-3px;width:3px;height:14px;background:var(--dim);border-radius:2px;opacity:.6}
@@ -196,6 +209,19 @@ $$("#tabs button").forEach(b=>b.onclick=()=>{$$("#tabs button").forEach(x=>x.cla
 // ---- channel options
 function chOpts(none){let s=none?'<option value="0">none</option>':'';for(let i=1;i<=16;i++)s+=`<option value="${i}">CH${i}</option>`;return s;}
 
+// ---- range readouts (SBUS in / output) per axis
+function rmeter(id){return `<div class="rm" id="rm_${id}"><div class="hd"><span class="t"></span><b class="v"></b></div>
+  <div class="tk"><div class="ln"></div><div class="bd"></div><div class="pk"></div><div class="lo"></div><div class="hi"></div><div class="ct"></div><div class="gh"></div><div class="ps"></div></div></div>`;}
+const RM_LO=800,RM_HI=2200;
+function rmPct(v){return Math.max(0,Math.min(100,(v-RM_LO)/(RM_HI-RM_LO)*100))+"%";}
+function setRm(id,o){const r=$(`#rm_${id}`);if(!r)return;const q=s=>r.querySelector(s);
+  q(".t").textContent=o.title;q(".v").textContent=o.value;r.classList.toggle("off",!!o.off);
+  q(".bd").style.left=rmPct(o.min);q(".bd").style.width=`calc(${rmPct(o.max)} - ${rmPct(o.min)})`;
+  q(".lo").style.left=rmPct(o.min);q(".hi").style.left=rmPct(o.max);q(".ct").style.left=rmPct(o.ctr);
+  const pk=q(".pk");pk.style.display=o.park==null?"none":"";if(o.park!=null)pk.style.left=rmPct(o.park);
+  const gh=q(".gh");gh.style.display=o.ghost==null?"none":"";if(o.ghost!=null)gh.style.left=rmPct(o.ghost);
+  const ps=q(".ps");ps.style.display=o.pos==null?"none":"";if(o.pos!=null)ps.style.left=rmPct(o.pos);}
+
 // ---- build axis cards
 function axisCard(a){
   const k=`ht.axes.${a}`;
@@ -204,7 +230,7 @@ function axisCard(a){
   const rng=(f,mn,mx,stp)=>`<div class="f"><label>${f[0].toUpperCase()+f.slice(1)}</label><div class="rng"><input type="range" min="${mn}" max="${mx}" step="${stp}" data-k="${k}.${f}"><input type="number" min="${mn}" max="${mx}" step="${stp}" data-k="${k}.${f}"></div></div>`;
   return `<div class="card ax"><h2>${a}</h2>
   <div class="pills" style="margin-bottom:8px"><span class="pill" id="st_${a}">-</span><span class="pill mono" id="vals_${a}">-</span></div>
-  <div class="meter" id="m_${a}"><s></s><i></i></div>
+  ${rmeter(`in_${a}`)}${rmeter(`out_${a}`)}
   <div class="f"><label>Enabled</label><input type="checkbox" data-k="${k}.enabled"></div>
   <div class="f"><label>SBUS source</label><div class="row" style="flex-wrap:nowrap"><select data-k="${k}.source_sbus_ch" data-num="1">${chOpts(false)}</select><button class="b" data-detect="${a}" title="Move only this axis for 5 s">Detect</button></div></div>
   <div class="f"><label>CRSF target</label><select data-k="${k}.target_crsf_ch" data-num="1">${chOpts(true)}</select></div>
@@ -349,12 +375,20 @@ function render(){
   const L=st.lat;
   $("#latT").innerHTML=row("mode",L.mode)+row("frames",L.n)+(L.n?row("min / avg / max",`${L.min} / ${L.avg} / ${L.max} µs`)+row("p99",`${L.p99} µs`)+row("worst byte avg / max",`${L.worst_avg} / ${L.worst_max} µs`):"")+
     `<tr><td colspan="2" class="dim" style="font-size:12px">Time from reading the RC frame's last byte to writing the corresponding output byte (CPU cycle counter). The worst byte includes the hold time in store-and-forward mode. UART wire time is not included; measure that with a logic analyzer.</td></tr>`;
-  $("#dirA").innerHTML=dirTable(st.dirs.rx2fc);$("#dirB").innerHTML=dirTable(st.dirs.fc2rx);
+  $("#dirA").innerHTML=row("RC to FC: longest gap",st.link.gap_max_ms+" ms")+row("RC gaps > 50 ms / > 100 ms",`${st.link.gaps50} / ${st.link.gaps100}`)+dirTable(st.dirs.rx2fc);$("#dirB").innerHTML=dirTable(st.dirs.fc2rx);
   $("#sbT").innerHTML=row("frames",sbf.frames)+row("frame-lost flags",sbf.lost_flags)+row("failsafe flags",sbf.failsafe_flags)+row("last frame age",sbf.age_ms<0?"never":sbf.age_ms+" ms")+row("resyncs",sbf.resyncs)+row("UART framing / parity / overrun",`${sbf.fe} / ${sbf.pe} / ${sbf.ovr}`);
   // HT cards
   st.axes.forEach((a,i)=>{const n=AX[i];const e=$("#st_"+n);if(!e)return;e.textContent=a.state+(a.blend&&a.blend<100?` (${a.blend}%)`:"");e.className="pill "+(stCls[a.state]||"");
     $("#vals_"+n).textContent=`in ${a.in||"-"} → live ${a.live} → out ${a.out} µs${a.rc?` · rc ${a.rc}`:""}`;
-    const m=$("#m_"+n);const pc=v=>Math.max(0,Math.min(100,(v-880)/(2120-880)*100));m.querySelector("i").style.left=pc(a.out)+"%";m.querySelector("s").style.left=pc(a.live)+"%";});
+    const ac=get(cfg,"ht.axes."+n)||{};const src=ac.source_sbus_ch||(st.sources&&st.sources[i])||0;
+    const sbusOk=st.sbus_st&&st.sbus_st.age_ms>=0&&st.sbus_st.age_ms<200&&a.in>0;
+    setRm("in_"+n,{title:`SBUS in (raw) · CH${src}`+(sbusOk?"":" · no signal"),value:sbusOk?a.in+" µs":"—",off:!sbusOk,
+      min:ac.in_min||988,ctr:ac.in_center||1500,max:ac.in_max||2012,pos:sbusOk?a.in:null});
+    const stTxt={live:"Live",parked:"Parked (disable switch)","sbus-lost":"Holding / parked (SBUS lost)",disabled:"Output disabled","no-target":"Output disabled (no CRSF target)"}[a.state]||a.state;
+    const tgt=ac.target_crsf_ch?` · CH${ac.target_crsf_ch}`:"";const active=a.state!=="disabled"&&a.state!=="no-target";
+    const pmin=ac.out_min||988,pmax=ac.out_max||2012,park=Math.max(pmin,Math.min(pmax,(ac.out_center||1500)+(ac.park_offset||0)));
+    setRm("out_"+n,{title:`Output to FC${tgt} · ${stTxt}`,value:active?a.out+" µs":"—",off:!active,
+      min:pmin,ctr:ac.out_center||1500,max:pmax,park:park,ghost:active&&a.blend>0?a.live:null,pos:active?a.out:null});});
   // switches
   const swv=(c)=>c?`CH${c}: ${st.rc_in[c-1]} µs`:"no channel";
   if(cfg){[["recenter",st.sw.recenter],["disable",st.sw.disable],["arm",st.armed_sw]].forEach(([n,on])=>{const e=$("#sw_"+n);e.textContent=on?"ACTIVE":"inactive";e.className="pill "+(on?(n==="arm"?"bad":"warn"):"");$("#swv_"+n).textContent=swv(cfg.switches[n].ch);});}

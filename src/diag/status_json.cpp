@@ -109,6 +109,9 @@ size_t buildJson(char* buf, size_t cap) {
     link["up"] = (bool)s.link_up;
     link["fps"] = (int)(r.rc_fps + 0.5f);
     link["age_ms"] = s.rc_last_age_ms == 0xFFFFFFFFu ? -1 : (long)s.rc_last_age_ms;
+    link["gap_max_ms"] = roundf(s.rc_gap_max_us / 100.0f) / 10.0f;
+    link["gaps50"] = s.rc_gaps_over_50ms;
+    link["gaps100"] = s.rc_gaps_over_100ms;
 
     JsonObject sb = d["sbus_st"].to<JsonObject>();
     sb["fps"] = (int)(r.sbus_fps + 0.5f);
@@ -232,6 +235,9 @@ void buildText(String& o) {
              (unsigned long)s.rx2fc.bytes, (unsigned long)s.rx2fc.frames_ok, (unsigned long)s.rx2fc.crc_errors,
              (unsigned long)s.rx2fc.uart_overrun, (unsigned long)s.fc2rx.bytes, (unsigned long)s.fc2rx.frames_ok,
              (unsigned long)s.fc2rx.crc_errors);
+    o += b;
+    snprintf(b, sizeof(b), "RC to FC: longest gap %.1f ms, gaps >50 ms: %lu, >100 ms: %lu\r\n", s.rc_gap_max_us / 1000.0f,
+             (unsigned long)s.rc_gaps_over_50ms, (unsigned long)s.rc_gaps_over_100ms);
     o += b;
     if (s.latency.count) {
         uint64_t sum = ((uint64_t)s.latency.sum_hi << 32) | s.latency.sum_lo;

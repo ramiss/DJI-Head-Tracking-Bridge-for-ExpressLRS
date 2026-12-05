@@ -112,6 +112,12 @@ struct LiveSnapshot {
     uint32_t pt_rx_overruns;     // UART1 RX FIFO overflows while in passthrough
     uint32_t cfg_generation;     // adopted config generation
 
+    // RC frames forwarded to the FC: longest gap between consecutive RC frames,
+    // and how many gaps exceeded 50 / 100 ms (Betaflight declares RX loss at ~100 ms).
+    uint32_t rc_gap_max_us;
+    uint32_t rc_gaps_over_50ms;
+    uint32_t rc_gaps_over_100ms;
+
     uint8_t safe_mode;           // 1 = HT forced off after repeated fault restarts
     uint8_t _pad1[3];
 };
