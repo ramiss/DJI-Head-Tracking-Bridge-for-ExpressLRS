@@ -241,7 +241,8 @@ src/usb/      CLI + Betaflight emulation (pure C++), USB glue + passthrough pump
 src/diag/     seqlock snapshot, latency histogram, status JSON, supervisor, fault/boot record (pure C++)
 web/          single-file web UI
 test/         host unit tests (pio test -e native)
-docs/         PASSTHROUGH.md, BENCH_TEST.md
+docs/         PASSTHROUGH.md, BENCH_TEST.md, SOAK_TEST.md
+tools/        embed_web.py (UI build step), soak_test.py (PC reliability test rig)
 ```
 
 ### Architecture in one paragraph

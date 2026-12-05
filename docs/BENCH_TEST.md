@@ -83,6 +83,8 @@ See [PASSTHROUGH.md](PASSTHROUGH.md).
 - [ ] With `crsf_use_negotiated_baud = ON` on the FC, the UI shows the negotiation warning. Turn it OFF and confirm a stable link.
 
 ## 11. Robustness
+- [ ] Run the PC soak rig programme in [SOAK_TEST.md](SOAK_TEST.md). Record the overnight result: PASS ☐, lost frames ____, max gap ____ ms.
+- [ ] Real system for 1 h or more (receiver → HT-Bridge → FC): Live tab *RC to FC: longest gap* ____ ms, gaps > 100 ms = 0.
 - [ ] Leave it running for 1 h with Wi-Fi off. Zero RX→FC CRC errors and zero UART overruns introduced by HT-Bridge.
 - [ ] Brownout: sag the 5 V supply. The device resets cleanly (brownout detector is enabled in the core's sdkconfig, level 7).
 
