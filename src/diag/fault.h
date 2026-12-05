@@ -56,7 +56,7 @@ struct BootRecord {
     uint8_t pending;      // Reason recorded just before a restart we initiated
     uint8_t last;         // Reason for the current boot
     uint8_t consecutive;  // consecutive fault restarts
-    uint8_t _pad;
+    uint8_t flags;        // kBootFlag*
     uint32_t boots;
     uint32_t check;
 };
@@ -64,11 +64,16 @@ struct BootRecord {
 constexpr uint32_t kBootRecordMagic = 0x48544231u;  // "HTB1"
 constexpr uint8_t kSafeModeAfter = 3;
 constexpr uint32_t kHealthyUptimeMs = 60000;  // clears the consecutive count
+// Set by a crash or watchdog reset; cleared by power-on or a deliberate restart.
+// While set, Wi-Fi only comes on with the BOOT button (a crash is most likely in
+// the Wi-Fi/web code, and this stops it from restarting the chip over and over).
+constexpr uint8_t kBootFlagCrashed = 0x01;
 
 struct BootInfo {
     Reason last;
     uint8_t consecutive;
     bool safe_mode;
+    bool wifi_locked;  // crash/watchdog reset since the last power-on or deliberate restart
 };
 
 // Call once at boot. Validates/initialises the record and decides safe mode.

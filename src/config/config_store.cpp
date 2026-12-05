@@ -2,11 +2,42 @@
 
 #include <Preferences.h>
 
+#include "esp_attr.h"
+#include "esp_rom_crc.h"
+
 namespace htb {
 namespace store {
 
 static const char* kNs = "htb";
 static const char* kKey = "cfg";
+
+namespace {
+struct RtcCopy {
+    uint32_t magic;
+    uint32_t crc;
+    Config cfg;
+};
+constexpr uint32_t kRtcMagic = 0x48544243u;  // "HTBC"
+static_assert(sizeof(RtcCopy) <= 2048, "RTC config copy too large");
+RTC_NOINIT_ATTR RtcCopy s_rtc;
+
+uint32_t crcOf(const Config& c) { return esp_rom_crc32_le(0, (const uint8_t*)&c, sizeof(Config)); }
+}  // namespace
+
+void rtcSave(const Config& c) {
+    s_rtc.magic = 0;  // invalid while being written
+    s_rtc.cfg = c;
+    s_rtc.crc = crcOf(s_rtc.cfg);
+    s_rtc.magic = kRtcMagic;
+}
+
+bool rtcLoad(Config& out) {
+    if (s_rtc.magic != kRtcMagic || s_rtc.crc != crcOf(s_rtc.cfg)) return false;
+    Config c = s_rtc.cfg;
+    if (!validate(c).ok() || !runtimeGuardsOk(c)) return false;
+    out = c;
+    return true;
+}
 
 LoadResult load(Config& out) {
     Preferences p;

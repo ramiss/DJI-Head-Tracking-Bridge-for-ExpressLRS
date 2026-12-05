@@ -37,6 +37,8 @@
 #include "esp_timer.h"
 #include "hal/gpio_ll.h"
 #include "hal/uart_ll.h"
+#include "hal/wdt_hal.h"
+#include "soc/rtc.h"
 #include "soc/gpio_sig_map.h"
 #include "soc/gpio_struct.h"
 #include "ht/arm_state.h"
@@ -80,6 +82,11 @@ std::atomic<uint32_t> g_pt_active{0};
 std::atomic<uint32_t> g_heartbeat{0};
 std::atomic<uint32_t> g_started{0};
 std::atomic<uint32_t> g_fault{0};  // htb::Reason, written once by core 1
+
+// RTC watchdog. Only core 1 touches its registers (after armBootWatchdog()).
+std::atomic<uint32_t> g_wdt_long_req{0};      // core 0: number of open flash-write guards
+std::atomic<uint32_t> g_wdt_long_applied{0};  // core 1: 1 = long timeout in effect
+std::atomic<uint32_t> g_wdt_selftest{0};      // 1 = stop feeding (bench test)
 
 SeqLock<LiveSnapshot> g_snap;
 LatencyHist g_hist;
@@ -142,6 +149,11 @@ struct Core1 {
     uint32_t err_div = 0;
 
     // command generations seen
+    // RTC watchdog
+    bool rwdt_on = false;
+    bool rwdt_long = false;
+    uint32_t slow_hz = 136000;
+
     uint32_t seen_recenter = 0, seen_clear = 0, seen_reset = 0, seen_pt = 0, seen_pt_baud = 0, seen_selftest = 0;
     bool pt = false;
 
@@ -181,6 +193,34 @@ static inline HTB_IRAM void tick() {
             c1.now_ms += ms;
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// RTC watchdog (hardware backstop, resets the whole chip on expiry).
+wdt_hal_context_t g_rwdt;
+
+static HTB_IRAM void rwdtSetTimeout(uint32_t ms) {
+    const uint32_t ticks = (uint32_t)((uint64_t)ms * c1.slow_hz / 1000u);
+    wdt_hal_write_protect_disable(&g_rwdt);
+    wdt_hal_config_stage(&g_rwdt, WDT_STAGE0, ticks, WDT_STAGE_ACTION_RESET_SYSTEM);
+    wdt_hal_feed(&g_rwdt);
+    wdt_hal_write_protect_enable(&g_rwdt);
+}
+
+// Bridge loop, about every millisecond. Not called once faulted: if the
+// supervisor does not restart the chip, the watchdog does.
+static HTB_IRAM void rwdtService() {
+    if (!c1.rwdt_on || g_wdt_selftest.load(std::memory_order_relaxed)) return;
+    const bool want_long = g_wdt_long_req.load(std::memory_order_acquire) != 0;
+    if (want_long != c1.rwdt_long) {
+        rwdtSetTimeout(want_long ? kRwdtLongMs : kRwdtRunMs);  // also feeds
+        c1.rwdt_long = want_long;
+        g_wdt_long_applied.store(want_long ? 1 : 0, std::memory_order_release);
+        return;
+    }
+    wdt_hal_write_protect_disable(&g_rwdt);
+    wdt_hal_feed(&g_rwdt);
+    wdt_hal_write_protect_enable(&g_rwdt);
 }
 
 // Returns false if bytes had to be dropped.
@@ -669,6 +709,7 @@ static void HTB_IRAM bridgeTask(void*) {
     c1.eng.setPatchSource(&c1.patch);
     crsf::patchClear(c1.patch);
     while (c1.cfg == nullptr) adoptConfigIfIdle();
+    rwdtService();  // boot (long) timeout -> running timeout, unless a flash write is open
     g_started.store(1, std::memory_order_release);
 
     uint32_t iter = 0;
@@ -713,6 +754,7 @@ static void HTB_IRAM bridgeTask(void*) {
 
         if ((c1.now_us - c1.last_ht_us) >= 1000) {
             c1.last_ht_us = c1.now_us;
+            rwdtService();
             handleCommands();
             htRefresh();
         }
@@ -728,6 +770,41 @@ static void HTB_IRAM bridgeTask(void*) {
 
 // ---------------------------------------------------------------------------
 // Public API
+void armBootWatchdog() {
+    c1.slow_hz = rtc_clk_slow_freq_get_hz();
+    if (c1.slow_hz == 0) c1.slow_hz = 136000;
+    g_rwdt.inst = WDT_RWDT;
+    g_rwdt.rwdt_dev = RWDT_DEV_GET();
+    wdt_hal_write_protect_disable(&g_rwdt);
+    wdt_hal_init(&g_rwdt, WDT_RWDT, 0, false);
+    wdt_hal_set_flashboot_en(&g_rwdt, false);
+    wdt_hal_write_protect_enable(&g_rwdt);
+    rwdtSetTimeout(kRwdtLongMs);
+    wdt_hal_write_protect_disable(&g_rwdt);
+    wdt_hal_enable(&g_rwdt);
+    wdt_hal_write_protect_enable(&g_rwdt);
+    c1.rwdt_long = true;
+    g_wdt_long_applied.store(1, std::memory_order_release);
+    c1.rwdt_on = true;
+}
+
+void watchdogLong(bool on) {
+    if (!on) {
+        uint32_t v = g_wdt_long_req.load();
+        while (v && !g_wdt_long_req.compare_exchange_weak(v, v - 1)) {
+        }
+        return;
+    }
+    g_wdt_long_req.fetch_add(1);
+    // Core 1 applies it within ~1 ms. If core 1 is not running, the watchdog
+    // resets the chip anyway; do not wait long.
+    uint32_t t0 = millis();
+    while (g_started.load() && !g_wdt_long_applied.load(std::memory_order_acquire) && millis() - t0 < 20)
+        vTaskDelay(1);
+}
+
+void requestWatchdogSelfTest() { g_wdt_selftest.store(1, std::memory_order_release); }
+
 void start(const Config& initial, bool safe_mode) {
     c1.cpu_mhz = getCpuFrequencyMhz();
     c1.safe_mode = safe_mode;

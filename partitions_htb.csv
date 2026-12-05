@@ -1,0 +1,11 @@
+# HT-Bridge partition table: Arduino's default_8MB.csv with the coredump
+# partition removed. The framework writes a core dump to that partition on
+# every crash before restarting; flash erasing at that moment only lengthens
+# the RC blackout. Every other partition keeps its address and size, so the
+# saved config (nvs) and OTA slots are unchanged. 0x7F0000-0x7FFFFF stays unused.
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x330000,
+app1,     app,  ota_1,   0x340000,0x330000,
+spiffs,   data, spiffs,  0x670000,0x180000,

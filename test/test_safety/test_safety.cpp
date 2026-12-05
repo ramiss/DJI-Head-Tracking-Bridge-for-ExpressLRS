@@ -92,6 +92,32 @@ void test_boot_deliberate_restart_and_power_cycle_leave_safe_mode() {
     TEST_ASSERT_FALSE(bootRecordUpdate(r, HwReset::PowerOn).safe_mode);
 }
 
+// A crash or watchdog reset keeps Wi-Fi off (BOOT button only) until a power
+// cycle or a deliberate restart; core-1 faults and the healthy-uptime clear do not.
+void test_boot_crash_locks_wifi_until_power_or_deliberate_restart() {
+    BootRecord r = garbage();
+    TEST_ASSERT_FALSE(bootRecordUpdate(r, HwReset::PowerOn).wifi_locked);
+    bootRecordSetPending(r, Reason::HtInvalid);
+    TEST_ASSERT_FALSE(bootRecordUpdate(r, HwReset::Software).wifi_locked);  // core-1 fault: not Wi-Fi's
+    TEST_ASSERT_TRUE(bootRecordUpdate(r, HwReset::Panic).wifi_locked);
+    bootRecordClearConsecutive(r);  // 60 s healthy
+    bootRecordSetPending(r, Reason::FcTxStall);
+    TEST_ASSERT_TRUE(bootRecordUpdate(r, HwReset::Software).wifi_locked);
+    TEST_ASSERT_TRUE(bootRecordUpdate(r, HwReset::Brownout).wifi_locked);
+    bootRecordSetPending(r, Reason::UserReboot);
+    TEST_ASSERT_FALSE(bootRecordUpdate(r, HwReset::Software).wifi_locked);
+    TEST_ASSERT_TRUE(bootRecordUpdate(r, HwReset::Watchdog).wifi_locked);
+    TEST_ASSERT_FALSE(bootRecordUpdate(r, HwReset::PowerOn).wifi_locked);
+}
+
+void test_boot_record_flags_are_sealed() {
+    BootRecord r = garbage();
+    bootRecordUpdate(r, HwReset::PowerOn);
+    bootRecordUpdate(r, HwReset::Panic);
+    r.flags = 0;  // corrupted flags must invalidate the record
+    TEST_ASSERT_FALSE(bootRecordValid(r));
+}
+
 void test_boot_brownout_and_unknown_do_not_change_count() {
     BootRecord r = garbage();
     bootRecordUpdate(r, HwReset::PowerOn);
@@ -367,6 +393,8 @@ int main(int, char**) {
     RUN_TEST(test_boot_pending_reason_reported_after_software_reset);
     RUN_TEST(test_boot_safe_mode_after_three_fault_restarts);
     RUN_TEST(test_boot_deliberate_restart_and_power_cycle_leave_safe_mode);
+    RUN_TEST(test_boot_crash_locks_wifi_until_power_or_deliberate_restart);
+    RUN_TEST(test_boot_record_flags_are_sealed);
     RUN_TEST(test_boot_brownout_and_unknown_do_not_change_count);
     RUN_TEST(test_boot_healthy_uptime_clears_count);
     RUN_TEST(test_boot_corrupted_record_detected);

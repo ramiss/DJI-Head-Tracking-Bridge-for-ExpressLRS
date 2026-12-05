@@ -22,6 +22,22 @@ namespace bridge {
 constexpr size_t kPtRingSize = 8192;
 using PtRing = SpscRing<kPtRingSize>;
 
+// Hardware backstop for core 1: the chip's RTC watchdog, fed only by the
+// bridge loop. If core 1 stops running, or faults and the core-0 supervisor
+// does not restart the chip, the RTC watchdog resets the whole chip by itself.
+// No help from core 0 needed. Call first thing in setup() (on core 1): it
+// starts with the long timeout to cover boot. Then the bridge loop switches to
+// kRwdtRunMs.
+constexpr uint32_t kRwdtRunMs = 500;    // normal running
+constexpr uint32_t kRwdtLongMs = 8000;  // boot, and while core 0 writes flash (core 1 is parked)
+void armBootWatchdog();
+// Core 0, around flash writes (nests). on=true waits (bounded) until core 1
+// has switched the RTC watchdog to the long timeout.
+void watchdogLong(bool on);
+// Bench test: core 1 keeps forwarding but stops feeding the RTC watchdog. The
+// chip must reset after ~kRwdtRunMs with reason "watchdog". Refuse while armed.
+void requestWatchdogSelfTest();
+
 // Called once from setup() (core 1 context, before Wi-Fi). Configures the
 // UARTs and starts the bridge task pinned to core 1 at max priority.
 // safe_mode: head tracking forced off (pure transparent pipe).

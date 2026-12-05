@@ -8,6 +8,7 @@
 #include "driver/gpio.h"
 #include "esp_attr.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "usb/usb_mgr.h"
 
 namespace htb {
@@ -19,19 +20,25 @@ static volatile uint32_t s_max_stall = 0;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 RTC_NOINIT_ATTR static BootRecord s_rec;
-static BootInfo s_boot{Reason::Unknown, 0, false};
+static BootInfo s_boot{Reason::Unknown, 0, false, false};
 static portMUX_TYPE s_restart_mux = portMUX_INITIALIZER_UNLOCKED;
 
 void flashBegin() {
     portENTER_CRITICAL(&s_mux);
     s_flash_guards.store(s_flash_guards.load() + 1);
     portEXIT_CRITICAL(&s_mux);
+    bridge::watchdogLong(true);  // core 1 is parked during flash writes: no feeding
 }
 
 void flashEnd() {
+    bool was = false;
     portENTER_CRITICAL(&s_mux);
-    if (s_flash_guards.load() > 0) s_flash_guards.store(s_flash_guards.load() - 1);
+    if (s_flash_guards.load() > 0) {
+        s_flash_guards.store(s_flash_guards.load() - 1);
+        was = true;
+    }
     portEXIT_CRITICAL(&s_mux);
+    if (was) bridge::watchdogLong(false);
 }
 
 FlashGuard::FlashGuard() { flashBegin(); }
@@ -79,12 +86,24 @@ void restart(Reason why) {
     esp_restart();
 }
 
+// The task watchdog (core-0 idle task starved for 5 s) resets the chip only
+// while disarmed. While armed, a stuck Wi-Fi/web/USB task is not worth an RC
+// blackout: core 1 does not depend on core 0 (it has its own RTC watchdog).
+static void setTaskWdtPanic(bool panic) {
+    esp_task_wdt_config_t c = {};
+    c.timeout_ms = CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000u;
+    c.idle_core_mask = 1u << 0;  // core 0 idle task only (core 1 never idles)
+    c.trigger_panic = panic;
+    esp_task_wdt_reconfigure(&c);
+}
+
 static void task(void*) {
     while (!bridge::started()) vTaskDelay(pdMS_TO_TICKS(5));
     StallMeter core1(10);  // a frozen core 0 is not evidence of a core-1 hang
     core1.reset(bridge::heartbeat());
     PtWatchdog ptw;
     bool healthy_cleared = s_boot.safe_mode;  // never leave safe mode on uptime alone
+    int twdt_panic = -1;
     uint32_t last_ms = millis();
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
@@ -113,7 +132,16 @@ static void task(void*) {
             if (r != Reason::None) restart(r);
         }
 
-        // 4. Healthy for a while: forget earlier fault restarts.
+        // 4. Task watchdog policy follows the arm state.
+        {
+            const bool armed = bridge::armView().armed || s_armed_latched.load();
+            if (twdt_panic != (armed ? 0 : 1)) {
+                twdt_panic = armed ? 0 : 1;
+                setTaskWdtPanic(!armed);
+            }
+        }
+
+        // 5. Healthy for a while: forget earlier fault restarts.
         if (!healthy_cleared && now >= kHealthyUptimeMs) {
             healthy_cleared = true;
             portENTER_CRITICAL(&s_restart_mux);

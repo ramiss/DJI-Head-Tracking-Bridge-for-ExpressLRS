@@ -173,6 +173,14 @@ void handleOtaUpload(AsyncWebServerRequest* req, const String&, size_t index, ui
         }
         supervisor::flashBegin();
         s_ota_active = true;
+        // Connection lost mid-upload: no final chunk and no done handler. Release
+        // the flash guard here, or the watchdogs stay on their long timeouts.
+        req->onDisconnect([]() {
+            if (!s_ota_active) return;
+            Update.abort();
+            s_ota_active = false;
+            supervisor::flashEnd();
+        });
         if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
             snprintf(s_ota_err, sizeof(s_ota_err), "begin failed: %s", Update.errorString());
             s_ota_active = false;

@@ -23,6 +23,7 @@ void begin(const Config& initial, store::LoadResult how) {
     s_current = initial;
     s_saved = initial;
     s_how = how;
+    store::rtcSave(initial);
 }
 
 Config current() {
@@ -57,6 +58,7 @@ static bool commit(const Config& c, ValidationResult& errs) {
         return false;
     }
     s_current = c;
+    store::rtcSave(c);
     return true;
 }
 

@@ -28,7 +28,7 @@ const char* reasonName(Reason r) {
 }
 
 static uint32_t checkOf(const BootRecord& r) {
-    return ~(r.magic ^ (uint32_t)r.pending ^ ((uint32_t)r.last << 8) ^ ((uint32_t)r.consecutive << 16) ^
+    return ~(r.magic ^ (uint32_t)r.pending ^ ((uint32_t)r.last << 8) ^ ((uint32_t)r.consecutive << 16) ^ ((uint32_t)r.flags << 24) ^
              (r.boots * 2654435761u));
 }
 
@@ -56,7 +56,7 @@ BootInfo bootRecordUpdate(BootRecord& r, HwReset hw) {
         r.pending = (uint8_t)Reason::None;
         r.last = (uint8_t)Reason::None;
         r.consecutive = 0;
-        r._pad = 0;
+        r.flags = 0;
         r.boots = 0;
     }
     Reason why;
@@ -72,13 +72,15 @@ BootInfo bootRecordUpdate(BootRecord& r, HwReset hw) {
         if (r.consecutive < 255) r.consecutive++;
     } else if (isBenignRequested(why)) {
         r.consecutive = 0;  // power cycle or a deliberate restart leaves safe mode
+        r.flags = 0;
     }
+    if (why == Reason::Panic || why == Reason::Watchdog) r.flags |= kBootFlagCrashed;
     // Brownout / Unknown: count unchanged.
     r.pending = (uint8_t)Reason::None;
     r.last = (uint8_t)why;
     r.boots++;
     seal(r);
-    return BootInfo{why, r.consecutive, r.consecutive >= kSafeModeAfter};
+    return BootInfo{why, r.consecutive, r.consecutive >= kSafeModeAfter, (r.flags & kBootFlagCrashed) != 0};
 }
 
 void bootRecordSetPending(BootRecord& r, Reason why) {
@@ -86,7 +88,7 @@ void bootRecordSetPending(BootRecord& r, Reason why) {
         r.magic = kBootRecordMagic;
         r.last = (uint8_t)Reason::None;
         r.consecutive = 0;
-        r._pad = 0;
+        r.flags = 0;
         r.boots = 0;
     }
     r.pending = (uint8_t)why;

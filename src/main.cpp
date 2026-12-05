@@ -103,6 +103,9 @@ void setup() {
     // priority so creating the bridge task does not preempt us before we have
     // handed everything else to core 0.
     vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
+    // Hardware watchdog first: from here on, a hang anywhere before or in the
+    // bridge loop resets the chip (8 s during boot, 0.5 s once the loop runs).
+    bridge::armBootWatchdog();
 #if HTB_DIAG
     Serial.begin(115200);
     delay(1500);  // give the host time to open the port
@@ -116,7 +119,13 @@ void setup() {
     DIAG("boot record: last=%s consecutive=%u safe_mode=%d", reasonName(boot.last), boot.consecutive, boot.safe_mode);
 
     Config cfg;
-    store::LoadResult how = store::load(cfg);
+    store::LoadResult how;
+    // Safe mode does not touch flash: it runs the config that was running
+    // before the restarts (RTC copy). Only without a usable copy is NVS read.
+    if (boot.safe_mode && store::rtcLoad(cfg))
+        how = store::LoadResult::RtcCopy;
+    else
+        how = store::load(cfg);
     // Core 1 faults (and the chip restarts) on a config that fails its runtime
     // guards, safe mode included. A stored config like that would therefore
     // restart the bridge forever: run on defaults instead. (Validated configs
@@ -125,7 +134,7 @@ void setup() {
         cfg = defaultConfig();
         how = store::LoadResult::CorruptUsedDefaults;
     }
-    cfgmgr::begin(cfg, how);
+    cfgmgr::begin(cfg, how);  // also keeps the RTC copy up to date
     DIAG("config loaded (%d)", (int)how);
 
     // Bridge first, before Wi-Fi: UARTs + core-1 busy loop.

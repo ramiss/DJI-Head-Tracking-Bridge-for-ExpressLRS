@@ -82,6 +82,17 @@ void loop() {
                           c.wifi.on_delay_ms};
     bool want = s_policy.update(in);
     supervisor::setArmedLatched(s_policy.armedLatched());
+    // After a crash or watchdog reset, the Wi-Fi/web code is the likeliest
+    // culprit: keep it off (no restart loop) unless forced with the BOOT button.
+    // Cleared by a power cycle or a deliberate restart.
+    if (want && supervisor::bootInfo().wifi_locked && s_policy.forcedRemainingMs(in.now_ms) == 0) {
+        static bool told = false;
+        if (!told) {
+            told = true;
+            usb::log("wifi: held off after a crash/watchdog reset; hold BOOT 3 s to turn it on");
+        }
+        want = false;
+    }
     if (want && !s_on) turnOn();
     if (!want && s_on) turnOff();
     if (s_on) s_dns.processNextRequest();

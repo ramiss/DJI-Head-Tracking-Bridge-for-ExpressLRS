@@ -117,6 +117,8 @@ void UsbCli::execNormal(char* line) {
               "  reboot          restart the device\r\n"
               "  selftest fault  bench test: simulate a bridge fault (FC output silenced, restart)\r\n"
               "  selftest stall  bench test: freeze the bridge loop (supervisor restart)\r\n"
+              "  selftest wdt    bench test: stop feeding the hardware watchdog (chip reset ~0.5 s)\r\n"
+              "  selftest panic  bench test: crash core 0 (panic reset; Wi-Fi then needs BOOT)\r\n"
               "  #               enter Betaflight CLI emulation (receiver passthrough)\r\n");
     } else if (!strcmp(cmd, "status")) {
         host_.printStatus();
@@ -133,10 +135,10 @@ void UsbCli::execNormal(char* line) {
         host_.reboot();  // host prints the result (refused while armed)
     } else if (!strcmp(cmd, "selftest")) {
         char* a = nextToken(&p);
-        if (a && (!strcmp(a, "fault") || !strcmp(a, "stall")))
+        if (a && (!strcmp(a, "fault") || !strcmp(a, "stall") || !strcmp(a, "wdt") || !strcmp(a, "panic")))
             host_.selfTest(a);  // host prints the result (refused while armed)
         else
-            print("usage: selftest fault|stall\r\n");
+            print("usage: selftest fault|stall|wdt|panic\r\n");
     } else if (!strcmp(cmd, "version")) {
         printf("HT-Bridge %s\r\n", host_.firmwareVersion());
     } else {

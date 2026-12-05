@@ -203,9 +203,13 @@ size_t buildJson(char* buf, size_t cap) {
     sys["last_reset"] = reasonName(bi.last);
     sys["last_reset_fault"] = isFault(bi.last);
     sys["fault_restarts"] = bi.consecutive;
+    sys["wifi_locked"] = bi.wifi_locked;
     sys["fault"] = s.fault_code ? reasonName((Reason)s.fault_code) : "";
     store::LoadResult lr = cfgmgr::loadResult();
-    sys["cfg_load"] = lr == store::LoadResult::Loaded ? "nvs" : (lr == store::LoadResult::Defaults ? "defaults" : "corrupt-defaults");
+    sys["cfg_load"] = lr == store::LoadResult::Loaded     ? "nvs"
+                      : lr == store::LoadResult::Defaults ? "defaults"
+                      : lr == store::LoadResult::RtcCopy  ? "rtc copy (safe mode)"
+                                                          : "corrupt-defaults";
 
     if (measureJson(d) + 1 > cap) return 0;
     return serializeJson(d, buf, cap);

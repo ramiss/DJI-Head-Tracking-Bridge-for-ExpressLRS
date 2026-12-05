@@ -84,6 +84,11 @@ pio test -e native                  # host unit tests
   Receiver passthrough is not available in this build.
 - Later updates can also go over Wi-Fi: **Firmware** tab → upload
   `.pio/build/xiao_s3/firmware.bin`. This only works while disarmed.
+  An OTA update does not change the partition table
+  ([partitions_htb.csv](partitions_htb.csv): Arduino's 8 MB layout without the core-dump
+  partition). Flash over USB once to change it. The saved config is kept, because NVS does not move.
+- The **diag** build prints crash details on its USB port. The normal build keeps no crash
+  dump, so that a crash restarts as fast as possible.
 
 ## First-time setup
 
@@ -154,7 +159,7 @@ Open the USB serial port (any baud). The device prints nothing by default.
 
 ```
 help            status          config          log on|off      reboot
-selftest fault  selftest stall  (bench tests of the fail-silent path; refused while armed)
+selftest fault|stall|wdt|panic  (bench tests of the fail-silent path; refused while armed)
 #               (Betaflight CLI emulation, used by the ELRS tools)
 ```
 
@@ -174,7 +179,8 @@ selftest fault  selftest stall  (bench tests of the fail-silent path; refused wh
 - At power-up the ESP32-S3 ROM prints its boot banner on GPIO43 (D6), towards
   the receiver's RX pad, for a few milliseconds before HT-Bridge takes over the pin.
 - A core-0 supervisor restarts the device, with the FC output silenced, if the bridge loop stalls for more than 50 ms.
-  Any detected fault does the same. See [Fault handling](#fault-handling-fail-silent). The brownout detector is enabled.
+  Any detected fault does the same. The bridge loop also feeds the chip's RTC hardware watchdog, so it is reset
+  even if core 0 is dead. See [Fault handling](#fault-handling-fail-silent). The brownout detector is enabled.
 
 ## Fault handling (fail silent)
 
@@ -186,9 +192,24 @@ fault, HT-Bridge:
 1. **Silences the FC output.** The FC TX pad (D8) is disconnected from the
    UART and driven idle-high, so nothing more can reach the FC, whatever the
    UART does.
-2. **Restarts.** The reason is kept in RTC memory. The FC pad is held
-   high through the reset, so the FC sees continuous silence until the
-   bridge is running again (about 0.3–1 s; measure it in BENCH_TEST §12).
+2. **Restarts.** The reason is kept in RTC memory. For restarts HT-Bridge
+   starts itself, the FC pad is held high through the reset, so the FC sees
+   continuous silence until the bridge is running again (measure the gap in
+   BENCH_TEST §12). After a crash or hardware-watchdog reset the pad is not
+   held: it floats until the bridge starts, and the FC's RX pull-up decides
+   what it sees (no valid frames either way).
+
+A crash on either core always resets the whole chip: the ESP32-S3 has no way to
+keep one core running. While armed, Wi-Fi, the web server and DNS are off, so
+core 0 runs very little. The crash-dump partition is removed, so a crash
+restarts without writing flash first.
+
+**Restart never depends on one core alone:**
+- core 1 stops, hangs or faults → the supervisor (core 0) restarts within 50 ms;
+- the supervisor does not act (core 0 stuck) → the RTC watchdog, fed only by the
+  bridge loop, resets the chip after 0.5 s (8 s during boot and flash writes, when
+  the bridge loop is parked);
+- interrupts disabled on either core for 300 ms → interrupt watchdog reset.
 
 What counts as a fault:
 
@@ -202,15 +223,26 @@ What counts as a fault:
 | core 1 | the adopted config breaks a target-channel guard (CH1–4, arm or switch channel, duplicate) | on adoption |
 | supervisor (core 0) | bridge loop stopped (heartbeat frozen) | 50 ms (500 ms during a flash write) |
 | supervisor | receiver passthrough: USB pump stopped | 1 s |
-| chip | crash (panic) or hardware watchdog | n/a |
+| chip (RTC watchdog) | bridge loop stopped feeding it (independent of core 0) | 0.5 s (8 s during boot / flash writes) |
+| chip | crash (panic) on either core, or interrupt watchdog | immediate / 300 ms |
 
 Not faults:
 - **SBUS / head-tracking loss** holds the last value, then ramps to park. The aircraft keeps flying normally.
 - **Receiver silence** is passed on as silence, so the FC fails safe by itself.
 - **UART overruns and CRC errors on the input** are counted. The FC rejects the damaged frames by CRC.
 
+**Not restarted for non-critical reasons:**
+- The core-0 task watchdog (a core-0 task hogging the CPU for 5 s) resets the
+  chip only while disarmed. While armed, RC keeps flowing: core 1 does not need core 0.
+- After a **crash or watchdog reset**, Wi-Fi stays off until a power cycle or a
+  deliberate reboot. Hold BOOT for 3 s to turn it on anyway. The Wi-Fi/web code is the
+  likeliest cause, and this stops it from restarting the chip over and over.
+- Wiring problems never cause a restart. A missing receiver, FC or O4 is just silence.
+
 **Safe mode.** After **3 fault restarts in a row**, the bridge boots in safe
 mode. Head tracking is forced off and it works as a plain transparent pipe.
+Safe mode does not read flash at boot: it runs the config that was running
+before the restarts (a copy kept in RTC memory; NVS only if there is no valid copy).
 The web UI shows a red banner, and the LED double-flashes every 2 s. Safe mode
 ends with a power cycle or a deliberate reboot (UI/CLI). The count of fault
 restarts resets after 60 s of healthy running (but not while in safe mode).

@@ -134,13 +134,19 @@ class Host : public CliHost {
             writeAll("selftest refused while armed\r\n", 30);
             return;
         }
-        bool stall = !strcmp(what, "stall");
-        const char* msg = stall ? "selftest: freezing bridge loop, expect restart\r\n"
-                                : "selftest: injecting bridge fault, expect restart\r\n";
+        const char* msg = !strcmp(what, "stall") ? "selftest: freezing bridge loop, expect restart\r\n"
+                          : !strcmp(what, "wdt") ? "selftest: bridge stops feeding the hardware watchdog, expect reset in ~0.5 s\r\n"
+                          : !strcmp(what, "panic") ? "selftest: crashing core 0, expect panic reset\r\n"
+                                                   : "selftest: injecting bridge fault, expect restart\r\n";
         writeAll(msg, strlen(msg));
         Serial.flush();
         delay(50);
-        bridge::requestSelfTest(stall);
+        if (!strcmp(what, "wdt"))
+            bridge::requestWatchdogSelfTest();
+        else if (!strcmp(what, "panic"))
+            abort();  // a real crash: panic handler, chip reset (reason: panic)
+        else
+            bridge::requestSelfTest(!strcmp(what, "stall"));
     }
     const char* firmwareVersion() override { return HTB_FW_VERSION; }
 };

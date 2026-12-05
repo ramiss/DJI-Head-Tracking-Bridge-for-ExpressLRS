@@ -96,12 +96,18 @@ reason at boot).
 - [ ] **Injected fault**: selftest fault. D8 goes **idle-high immediately**. No partial frames follow, except at most one cut-off byte. The FC shows RX failsafe. The bridge restarts, and RC returns.
 - [ ] Gap on D8 from the fault to the first frame after the restart: ______ ms. Confirm that D8 stays **high** (not floating, not low) for the whole gap. That proves the pad hold survives the reset.
 - [ ] After the restart, the web UI shows *Last restart was caused by a fault: self-test*, and status shows Last reset: fault: self-test (injected).
-- [ ] **Stall watchdog**: selftest stall. The bridge loop freezes. Within about 50 ms D8 goes high and the device restarts. Last reset: ault: bridge loop stalled.
+- [ ] **Stall watchdog**: selftest stall. The bridge loop freezes. Within about 50 ms D8 goes high and the device restarts. Last reset: fault: bridge loop stalled.
 - [ ] **Safe mode**: run selftest fault three times in a row (each within 60 s of boot). The third boot is in **safe mode**: red banner, LED double-flash, HT channels pass through unmodified (check in the Betaflight Receiver tab). Power-cycle: back to normal.
 - [ ] Healthy-uptime reset: selftest fault once, wait more than 60 s, then selftest fault twice more. **No** safe mode (the count was cleared).
 - [ ] selftest is refused while armed (props off!).
+- [ ] **Hardware watchdog (independent of core 0)**: `selftest wdt`. The bridge keeps forwarding but stops feeding the RTC watchdog. Within about **0.5 s** the chip resets. Last reset: *fault: watchdog reset*. Gap on D8: ______ ms.
+- [ ] After that reset, Wi-Fi does **not** come back by itself (UI: *Wi-Fi after crash: BOOT button only*). Hold BOOT 3 s: the AP comes on. Power-cycle: Wi-Fi is back to normal.
+- [ ] **Crash restart time**: run the soak rig (SOAK_TEST.md), then `selftest panic` on the USB CLI. Rig's max RC gap = crash-to-RC time: ______ ms. Compare with Betaflight `failsafe_delay` (CLI, units of 0.1 s): the gap should be well inside it. Repeat with `selftest fault`: ______ ms.
+- [ ] Boot log / UI after the first flash of this version: no errors about the removed core-dump partition, and the saved config is still there (*config source: nvs*).
+- [ ] **Safe mode without flash**: change a setting (e.g. a deadband) without saving, then `selftest fault` three times. In safe mode, *config source* reads *rtc copy (safe mode)* and the unsaved setting is still in effect.
+- [ ] **Task watchdog while armed**: not directly testable from the CLI. Confirm that arming and disarming (§7) causes no restarts. The soak rig's `--arm-cycle` does this for an hour.
 - [ ] **Reset paths not under our control**: during a crash (panic) the pad hold is *not* applied. Note what D8 does during a panic reset (needs a debug build or a deliberate crash): ______. With the pad floating, the FC's RX pull-up decides what it sees. Check whether your FC enables one.
-- [ ] Normal reboot (UI / CLI eboot): D8 stays high through the reboot gap as well.
+- [ ] Normal reboot (UI / CLI `reboot`): D8 stays high through the reboot gap as well.
 - [ ] 1 h soak (as in §11): no fault restarts. Last reset is still power on.
 - [ ] Head-tracking loss (unplug SBUS) does **not** trigger a fault: the axes hold, then park, and RC keeps flowing.
 
