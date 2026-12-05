@@ -1,6 +1,7 @@
 #include "diag/status_json.h"
 
 #include "bridge/bridge_core.h"
+#include "driver/temperature_sensor.h"
 #include "config/config_manager.h"
 #include "diag/latency_hist.h"
 #include "diag/supervisor.h"
@@ -23,6 +24,10 @@ Rates s_rates;
 LiveSnapshot s_prev;
 uint32_t s_prev_ms = 0;
 bool s_have_prev = false;
+
+temperature_sensor_handle_t s_tsens = nullptr;
+bool s_tsens_failed = false;
+volatile float s_temp_c = NAN;
 
 Rates rates() {
     portENTER_CRITICAL(&s_mux);
@@ -61,6 +66,20 @@ void dirJson(JsonObject o, const DirStats& d, float bps) {
 float cyclesToUs(uint64_t c) { return (float)c / (float)getCpuFrequencyMhz(); }
 
 }  // namespace
+
+void tickTemperature() {
+    if (!s_tsens && !s_tsens_failed) {
+        // 20..100 C range: the chip runs warm (Arduino's temperatureRead() uses 10..50 C).
+        temperature_sensor_config_t c = TEMPERATURE_SENSOR_CONFIG_DEFAULT(20, 100);
+        if (temperature_sensor_install(&c, &s_tsens) != ESP_OK || temperature_sensor_enable(s_tsens) != ESP_OK) {
+            s_tsens_failed = true;
+            s_tsens = nullptr;
+            return;
+        }
+    }
+    float t;
+    if (s_tsens && temperature_sensor_get_celsius(s_tsens, &t) == ESP_OK) s_temp_c = t;
+}
 
 void tickRates() {
     LiveSnapshot s;
@@ -194,6 +213,10 @@ size_t buildJson(char* buf, size_t cap) {
     JsonObject sys = d["sys"].to<JsonObject>();
     sys["fw"] = HTB_FW_VERSION;
     sys["boot_to_bridge_us"] = s.boot_to_bridge_us;
+    {
+        const float t = s_temp_c;
+        if (t == t) sys["temp_c"] = roundf(t * 10.0f) / 10.0f;  // chip internal sensor (not NaN)
+    }
     sys["heap"] = ESP.getFreeHeap();
     sys["heap_min"] = ESP.getMinFreeHeap();   // lowest since boot
     sys["heap_blk"] = ESP.getMaxAllocHeap();  // largest contiguous block

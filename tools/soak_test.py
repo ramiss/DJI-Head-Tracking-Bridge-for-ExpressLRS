@@ -391,6 +391,7 @@ def bridge_poller(base, st, stop):
                     st.heap_lowest = heap if st.heap_lowest is None else min(st.heap_lowest, heap)
                 st.bridge = {
                     "heap": heap, "heap_min_since_boot": sysd.get("heap_min"), "heap_largest_block": sysd.get("heap_blk"),
+                    "chip_temp_c": sysd.get("temp_c"),
                     "uptime_s": up // 1000, "last_reset": sysd.get("last_reset"),
                     "max_stall_ms": sysd.get("max_stall_ms"), "safe_mode": sysd.get("safe_mode"),
                     "gap_max_ms": s.get("link", {}).get("gap_max_ms"),

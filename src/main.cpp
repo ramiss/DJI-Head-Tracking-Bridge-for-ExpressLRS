@@ -78,6 +78,8 @@ static void systemTask(void*) {
         if (now - last_rates >= 500) {
             last_rates = now;
             status::tickRates();
+            static uint8_t tdiv = 0;
+            if ((tdiv++ & 3) == 0) status::tickTemperature();  // every 2 s
         }
 #if HTB_DIAG
         static uint32_t last_diag = 0;

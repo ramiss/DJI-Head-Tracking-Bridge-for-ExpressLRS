@@ -10,6 +10,8 @@ namespace status {
 
 // Recompute rates from snapshot deltas. Call periodically (~2 Hz) from one task.
 void tickRates();
+// Core 0, every few seconds: reads the chip's internal temperature sensor.
+void tickTemperature();
 
 // Returns the JSON length written into buf (0 on failure).
 size_t buildJson(char* buf, size_t cap);
