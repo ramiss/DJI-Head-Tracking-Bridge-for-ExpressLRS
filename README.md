@@ -78,12 +78,17 @@ pio test -e native                  # host unit tests
   [tools/embed_web.py](tools/embed_web.py).
 - USB is TinyUSB CDC (`ARDUINO_USB_MODE=0`). If an upload doesn't start, hold
   **BOOT** while plugging in USB, then flash.
+- **Bring-up / fault finding:** `pio run -e xiao_s3_diag -t upload`, then `pio device monitor -e xiao_s3_diag`.
+  The same firmware, but on the S3's hardware USB-serial port, which stays visible even if the firmware hangs or crashes.
+  It prints each startup step, the Wi-Fi AP state and a status line every 2 s, plus a crash dump if one occurs.
+  Receiver passthrough is not available in this build.
 - Later updates can also go over Wi-Fi: **Firmware** tab → upload
   `.pio/build/xiao_s3/firmware.bin`. This only works while disarmed.
 
 ## First-time setup
 
-1. Flash the firmware, wire it up, and power from the FC. **Props off.**
+1. Fit the **Wi-Fi antenna** to the XIAO's U.FL connector. The board has no antenna of its own, and without one the AP is not visible even close by.
+   Flash the firmware, wire it up, and power from the FC. **Props off.**
 2. Join the Wi-Fi network **`HTBridge-XXXX`** (password **`htbridge`**). The
    setup page should open by itself. If not, browse to **http://192.168.4.1**.
 3. **Link / Serial:** set the CRSF baud to match your receiver and FC
