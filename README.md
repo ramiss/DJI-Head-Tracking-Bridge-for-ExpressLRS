@@ -25,10 +25,11 @@ ELRS input is prioritized and immediately passes through untouched.
         receiver that has stopped sending, so the FC enters its own RX failsafe. Then it restarts.  
         See [Fault handling](#fault-handling-fail-silent).
 *   **Head tracking:** per axis you get input/output limits, reverse, deadband,  
-    expo, gain, recenter, and a park position with offset. Parking uses smooth  
+    expo, gain (default 1.4), recenter, and a park position with offset. Parking uses smooth  
     ramps, with no steps. If SBUS is lost, the last value is held, then the output  
-    ramps to park.
-*   **Switches:** recenter, disable HT, and the arm channel.
+    ramps to park (centre by default). Edge hold and pitch freeze stop the goggles'  
+    flips (see [DJI goggles settings](#dji-goggles-settings)).
+*   **Switches:** recenter, disable HT (force centre), and the arm channel.
 *   **Wi-Fi AP + web UI** for setup and live monitoring. Wi-Fi turns **off when armed**.
 *   **Receiver flashing through the bridge:** HT-Bridge emulates Betaflight's  
     passthrough on its USB port, so ELRS Configurator and the ELRS web flasher can  
@@ -114,7 +115,7 @@ pio test -e native                  # host unit tests
 7.  Set reverse, limits, deadband, expo and gain while watching the live preview.
 8.  **Switches:** set the **arm channel** (default CH5, armed above 1500 µs).  
     This drives the Wi-Fi policy and the safety refusals, so get it right.  
-    Optionally set the recenter and disable switches.
+    Optionally set the recenter and disable HT (force centre) switches.
 9.  Press **Save**. Settings apply live as you edit. Save makes them permanent.
 
 ## Flight controller settings (Betaflight)
@@ -165,6 +166,26 @@ channel (your radio uses it), and notes CH14–16 as above.
     valid frames for 0.3 s, it tries the other speed. It uses the SBUS values only after 3 valid  
     frames in a row. The detected speed and frame rate are on the **Live** page (SBUS card).  
     Fast SBUS halves the time a frame takes on the wire (3 ms → 1.5 ms).
+*   **SBUS lost → centre:** SBUS stops, a frame flagged *failsafe*, or frames flagged *frame lost*  
+    (old values repeated, e.g. goggles off) for longer than the SBUS timeout (100 ms): each axis  
+    holds its last value for the SBUS hold time (0.5 s), then ramps to its park position, i.e. the  
+    output centre plus the park offset (0 by default).
+*   **Flip at the range ends (edge hold):** turn past the end of the O4's range on yaw or roll  
+    and its value flips to the other end. With **Edge hold** (per axis, on by default) HT-Bridge  
+    holds the axis at the edge it left until the value flips back, i.e. until you come back the  
+    same way. A flip is a jump of more than half the range, through the middle, within 3 frames;  
+    no real head movement is that fast. The hold is dropped if SBUS is lost, and if the value  
+    comes back near the centre while held, so an axis never stays stuck at an edge.  
+    Diagnostics: each axis card shows flips, steps over 300 µs, the largest step, and the raw  
+    values around the latest big step (3 before, the step, 4 after). With `log on` in the USB  
+    CLI, every big step is also printed as `ht: yaw step ... [step] ...`.
+*   **Gimbal flip near the pitch extremes (pitch freeze):** look far enough up or down and the  
+    goggles flip yaw and roll over to one side. With **Pitch freeze** (Head Tracking → Global,  
+    on by default) yaw and roll keep their last values while pitch is beyond the pitch axis's  
+    **input min/max**, and follow again once pitch is 10 µs back inside. Set pitch input min/max  
+    to just before the flip starts; with the default limits (988–2012) it never triggers. The  
+    pitch input range also sets how far you move your head for full pitch output. The yaw/roll  
+    cards show *FROZEN* meanwhile. A recenter pressed while frozen is applied after release.
 
 ## Receiver flashing mode (ESP32 USB emulates Betaflight passthrough)
 

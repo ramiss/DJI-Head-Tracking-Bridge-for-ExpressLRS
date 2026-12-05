@@ -270,7 +270,7 @@ function swCard(n,title,desc){
   <div class="err" data-err="${k}.ch"></div></div>`;
 }
 $("#switches").innerHTML=swCard("recenter","Recenter","Rising edge captures the current head position as the new centre (RAM only).")+
-  swCard("disable","Disable HT","While active, every axis ramps to its park position.")+
+  swCard("disable","Disable HT (force center)","While active, every axis ramps to its park position (centre plus park offset).")+
   swCard("arm","Arm channel","Only used to turn Wi-Fi off when armed and to refuse save, firmware update, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) while armed. It never affects the RC link. Active = armed.");
 
 // ---- bars
