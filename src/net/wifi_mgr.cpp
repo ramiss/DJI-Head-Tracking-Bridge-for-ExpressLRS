@@ -1,6 +1,5 @@
 #include "net/wifi_mgr.h"
 
-#include <DNSServer.h>
 #include <WiFi.h>
 
 #include "esp_mac.h"
@@ -16,7 +15,6 @@ namespace htb {
 namespace wifi {
 
 namespace {
-DNSServer s_dns;
 WifiPolicy s_policy;
 bool s_on = false;
 char s_ssid[33];
@@ -48,14 +46,11 @@ void turnOn() {
     usb::log("wifi: mode=%d cfg=%d softAP=%d txpower=%d -> ch %d, %.1f dBm, ip %s, mac %s", ok_mode, ok_cfg, ok_ap,
              ok_pwr, (int)WiFi.channel(), WiFi.getTxPower() / 4.0f, WiFi.softAPIP().toString().c_str(),
              WiFi.softAPmacAddress().c_str());
-    s_dns.setErrorReplyCode(DNSReplyCode::NoError);
-    s_dns.start(53, "*", kApIp);
     s_on = true;
     usb::log("wifi: AP on (%s)", s_ssid);
 }
 
 void turnOff() {
-    s_dns.stop();
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_OFF);
     s_on = false;
@@ -95,7 +90,6 @@ void loop() {
     }
     if (want && !s_on) turnOn();
     if (!want && s_on) turnOff();
-    if (s_on) s_dns.processNextRequest();
 }
 
 bool isOn() { return s_on; }

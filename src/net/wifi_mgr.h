@@ -1,4 +1,4 @@
-// Wi-Fi access point + captive DNS, switched by WifiPolicy (core 0).
+// Wi-Fi access point (no captive portal), switched by WifiPolicy (core 0).
 #pragma once
 
 #include <stdint.h>

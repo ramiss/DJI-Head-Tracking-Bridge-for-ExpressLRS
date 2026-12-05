@@ -76,8 +76,13 @@ pio test -e native                  # host unit tests
 - The web UI ([web/index.html](web/index.html)) is gzipped into
   `include/web_index_gz.h` automatically before each build by
   [tools/embed_web.py](tools/embed_web.py).
-- USB is TinyUSB CDC (`ARDUINO_USB_MODE=0`). If an upload doesn't start, hold
-  **BOOT** while plugging in USB, then flash.
+- USB is TinyUSB CDC (`ARDUINO_USB_MODE=0`). **Two COM ports:** the running firmware
+  and the chip's built-in bootloader are different USB devices, so Windows gives them
+  different COM numbers (for example COM13 for the firmware, COM3 for the bootloader).
+  Upload to the firmware's port, or give no port at all. PlatformIO sends a 1200-baud
+  "touch" that restarts the chip into its bootloader, waits for the bootloader port, and
+  flashes that. This "touch" restart only works while disarmed. If an upload doesn't start,
+  hold **BOOT** while plugging in USB, then flash (the bootloader port is used directly).
 - **Bring-up / fault finding:** `pio run -e xiao_s3_diag -t upload`, then `pio device monitor -e xiao_s3_diag`.
   The same firmware, but on the S3's hardware USB-serial port, which stays visible even if the firmware hangs or crashes.
   It prints each startup step, the Wi-Fi AP state and a status line every 2 s, plus a crash dump if one occurs.
@@ -223,7 +228,7 @@ fault, HT-Bridge:
    what it sees (no valid frames either way).
 
 A crash on either core always resets the whole chip: the ESP32-S3 has no way to
-keep one core running. While armed, Wi-Fi, the web server and DNS are off, so
+keep one core running. While armed, Wi-Fi and the web server are off, so
 core 0 runs very little. The crash-dump partition is removed, so a crash
 restarts without writing flash first.
 

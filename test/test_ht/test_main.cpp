@@ -271,6 +271,23 @@ static void test_sbus_lost_survives_clock_wrap() {
     TEST_ASSERT_FLOAT_WITHIN(0.5f, 1800.0f, ht.outUs(AXIS_YAW));
 }
 
+// Resolution: with neutral settings (same in/out limits, gain 1, no deadband or
+// expo), every SBUS raw value inside the limits comes out as the identical
+// 11-bit CRSF value. No step is lost or merged on the way through the float math.
+static void test_neutral_pipeline_is_bit_exact() {
+    reset();
+    cfg.ramp_ms = 0;
+    SbusFrame f = sbusUs(1500, 1500, 1500);
+    run(50, &f);
+    for (uint16_t raw = 173; raw <= 1811; raw++) {  // 988.125 .. 2011.875 us
+        f.ch[13] = raw;                             // pitch source = SBUS CH14
+        now_us += 1000;
+        ht.onSbusFrame(f, now_us);
+        ht.update(now_us);
+        TEST_ASSERT_EQUAL_UINT16(raw, crsf::usToRaw(ht.outUs(AXIS_PITCH)));
+    }
+}
+
 static void test_sbus_failsafe_flag_is_lost_and_values_ignored() {
     reset();
     SbusFrame f = sbusUs(1500, 1700, 1500);
@@ -396,6 +413,7 @@ int main(int, char**) {
     RUN_TEST(test_disable_switch_parks_with_offset);
     RUN_TEST(test_sbus_timeout_hold_then_park);
     RUN_TEST(test_sbus_lost_survives_clock_wrap);
+    RUN_TEST(test_neutral_pipeline_is_bit_exact);
     RUN_TEST(test_sbus_failsafe_flag_is_lost_and_values_ignored);
     RUN_TEST(test_frame_lost_flag_alone_is_not_lost);
     RUN_TEST(test_patch_table_and_master_disable);

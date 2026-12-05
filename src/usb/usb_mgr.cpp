@@ -202,8 +202,23 @@ void pump() {}
 #endif
 
 void task(void*) {
+#if !HTB_DIAG
+    int reboot_allowed = -1;
+#endif
     for (;;) {
         s_heartbeat.store(s_heartbeat.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+#if !HTB_DIAG
+        // Arduino's CDC reboots into the bootloader on a 1200-baud "touch" (how
+        // firmware is uploaded). That bypasses our own reboot checks, so allow it
+        // only while disarmed and not in receiver flashing mode.
+        {
+            const int allow = (!s_pt.load() && !s_host.passthroughBlockedByArm()) ? 1 : 0;
+            if (allow != reboot_allowed) {
+                reboot_allowed = allow;
+                Serial.enableReboot(allow != 0);
+            }
+        }
+#endif
         if (s_exit_req.load()) {
             delay(20);
             supervisor::restart(Reason::PtExit);  // clean state after passthrough

@@ -136,6 +136,7 @@ progress{width:100%}
     </div>
     <div class="card" id="tgtNote" style="margin-bottom:12px">
       <div><b>CRSF target</b> overwrites this channel: whatever the receiver sends on it is replaced before it reaches the FC.</div>
+      <div class="dim" style="margin-top:6px">HT-Bridge can add head-tracking channels beyond the range your ELRS link is set to carry. The receiver always sends the FC all 16 channel slots, and HT-Bridge fills in the target slot. There is no need to widen the channel range (switch mode) on your radio or receiver. Choose channel numbers your receiver is <b>not</b> currently sending: for example CH13 in Hybrid/Wide mode, or CH9–12 in 8ch Full mode.</div>
       <div id="tgtWarn"></div>
     </div>
     <div class="grid" id="axes"></div>

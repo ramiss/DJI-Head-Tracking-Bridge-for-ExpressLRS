@@ -15,7 +15,7 @@ goggles, a logic analyzer (≥ 8 MHz sample rate for 420 kbaud; ≥ 24 MHz for
 - [ ] At power-up the LED gives a short flash every 2 s (no link). It turns solid once the link is up and SBUS frames arrive.
 - [ ] The USB CLI `status` reports `boot->bridge` time. Record it: ______ µs.
 - [ ] The ESP32 ROM boot banner goes out on D6 (GPIO43 = UART0 TX at reset) towards the receiver's RX pad for a few ms at power-up. Confirm the receiver ignores it (no bind/boot mode change), and record what the analyzer shows.
-- [ ] The web UI loads at `http://192.168.4.1` from a phone and a laptop. Captive portal pop-up appears: Android ☐ iOS ☐ Windows ☐.
+- [ ] The web UI loads at `http://192.168.4.1` from a phone and a laptop. No captive-portal pop-up appears (by design: open `http://192.168.4.1` yourself). The phone may report "no internet" for this network; choose to stay connected.
 - [ ] All six tabs render. The Live bars move with the sticks and the head. No console errors in the browser dev tools.
 
 ## 2. Transparency and latency
