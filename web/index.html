@@ -78,11 +78,11 @@ progress{width:100%}
   <button class="b pri" id="save">Save</button>
 </header>
 <main>
-  <div class="banner bad" id="ptBanner"><b>Receiver flashing mode active</b><span class="dim">RC to the FC is stopped while the receiver is being flashed over USB (Betaflight-style passthrough). USB is connected to the receiver UART (baud <span id="ptBaud">-</span>). Host idle <span id="ptIdle">-</span> s (auto-exit at <span id="ptIdleMax">-</span> s).</span><span class="sp"></span><button class="b dng" id="ptExit">Exit flashing mode (reboot)</button></div>
+  <div class="banner bad" id="ptBanner"><b>Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) active</b><span class="dim">RC to the FC is stopped while the receiver is being flashed over USB. USB is connected to the receiver UART (baud <span id="ptBaud">-</span>). Host idle <span id="ptIdle">-</span> s (auto-exit at <span id="ptIdleMax">-</span> s).</span><span class="sp"></span><button class="b dng" id="ptExit">Exit flashing mode (reboot)</button></div>
   <div class="banner warn" id="negBanner"><b>CRSF baud negotiation detected.</b><span>v1 does not follow negotiated baud changes. Disable it on the FC: <span class="mono">set crsf_use_negotiated_baud = OFF</span>. <span id="negInfo"></span></span></div>
   <div class="banner bad" id="safeBanner"><b>Safe mode: head tracking is OFF.</b><span>The bridge restarted after <span id="safeCount">-</span> faults in a row (last: <span id="safeWhy">-</span>), so it is running as a plain transparent pipe. Check the settings, then reboot or power-cycle to leave safe mode.</span></div>
   <div class="banner warn" id="faultBanner"><b>Last restart was caused by a fault:</b><span id="faultWhy">-</span><span class="dim">The FC output was silenced (RX failsafe) before the restart.</span></div>
-  <div class="banner warn" id="armBanner"><b>Armed.</b><span>Saving, firmware update, factory reset, reboot and receiver flashing are refused while armed. The RC link itself is never affected.</span></div>
+  <div class="banner warn" id="armBanner"><b>Armed.</b><span>Saving, firmware update, factory reset, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) are refused while armed. The RC link itself is never affected.</span></div>
 
   <!-- LIVE -->
   <section id="live" class="on">
@@ -229,7 +229,7 @@ function swCard(n,title,desc){
 }
 $("#switches").innerHTML=swCard("recenter","Recenter","Rising edge captures the current head position as the new centre (RAM only).")+
   swCard("disable","Disable HT","While active, every axis ramps to its park position.")+
-  swCard("arm","Arm channel","Only used to turn Wi-Fi off when armed and to refuse save, firmware update, reboot and receiver flashing while armed. It never affects the RC link. Active = armed.");
+  swCard("arm","Arm channel","Only used to turn Wi-Fi off when armed and to refuse save, firmware update, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) while armed. It never affects the RC link. Active = armed.");
 
 // ---- bars
 function mkBars(id,lid){let b="",l="";for(let i=0;i<16;i++){b+=`<div class="bar"><b></b><i></i></div>`;l+=`<span>${i+1}</span>`;}$(id).innerHTML=b;$(lid).innerHTML=l;}
@@ -289,7 +289,7 @@ $("#recClear").onclick=()=>api("/api/recenter/clear",{method:"POST"}).then(()=>t
 $("#statsReset").onclick=()=>api("/api/stats/reset",{method:"POST"});
 $("#reboot").onclick=()=>{if(confirm("Reboot the device?"))api("/api/reboot",{method:"POST"}).then(()=>toast("Rebooting…"));};
 $("#factory").onclick=async()=>{if(!confirm("Erase all settings and reboot?"))return;const j=await api("/api/factory-reset",{method:"POST"});toast(j.ok?"Reset, rebooting…":"Refused: "+j.error,5000);};
-$("#ptExit").onclick=()=>{if(confirm("Exit receiver flashing mode and reboot the bridge?"))api("/api/passthrough/exit",{method:"POST"});};
+$("#ptExit").onclick=()=>{if(confirm("Exit receiver flashing mode (ESP32 USB emulates Betaflight passthrough) and reboot the bridge?"))api("/api/passthrough/exit",{method:"POST"});};
 $("#importF").onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();
   const j=await api("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:txt});
   if(j.config){cfg=j.config;meta=j.meta;fillForm();}showErrors(j.errors);toast(j.ok?"Imported (not saved yet)":"Import rejected",5000);e.target.value="";};

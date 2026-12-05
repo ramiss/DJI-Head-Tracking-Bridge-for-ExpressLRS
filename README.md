@@ -125,7 +125,7 @@ pio test -e native                  # host unit tests
 - Enable head tracking output on the O4 S.Bus wire.
 - Set SBUS **normal or fast** to match HT-Bridge's **SBUS speed** setting.
 
-## Flashing the receiver through HT-Bridge
+## Receiver flashing mode (ESP32 USB emulates Betaflight passthrough)
 
 1. Plug HT-Bridge's USB-C into the computer. The FC can stay unpowered from USB,
    but HT-Bridge and the receiver need power (USB or the FC BEC).
@@ -163,7 +163,7 @@ selftest fault  selftest stall  (bench tests of the fail-silent path; refused wh
 - **Props off** for setup and testing. HT-Bridge is in the RC path.
 - HT-Bridge never generates RC frames. Make sure your FC failsafe works with
   HT-Bridge installed: unplug the receiver and confirm the FC enters failsafe.
-- Saving settings, OTA, factory reset, reboot and receiver flashing (passthrough) are refused while armed.
+- Saving settings, OTA, factory reset, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) are refused while armed.
   The arm channel never affects the RC link itself: RX→FC forwarding runs the same armed or disarmed.
   Saving and factory reset are also refused during receiver passthrough.
   A reboot scheduled from the web UI waits if the aircraft arms before it fires.
