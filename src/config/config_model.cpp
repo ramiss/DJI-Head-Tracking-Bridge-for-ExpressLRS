@@ -75,6 +75,8 @@ Config defaultConfig() {
     c.wifi.channel = 6;
     c.wifi.tx_power_dbm = 5.0f;  // ~3 mW: ample for a few metres, less heat on the bench
     c.wifi.on_delay_ms = 2000;
+    c.wifi.idle_off = false;  // off by default: the BOOT button is usually not reachable in the airframe
+    c.wifi.idle_off_s = 300;
     return c;
 }
 
@@ -180,6 +182,7 @@ ValidationResult validate(const Config& c) {
     if (c.wifi.channel < 1 || c.wifi.channel > 13) r.add("wifi.channel", "channel must be 1..13");
     if (!isValidTxPower(c.wifi.tx_power_dbm)) r.add("wifi.tx_power_dbm", "unsupported TX power");
     if (c.wifi.on_delay_ms > 60000) r.add("wifi.on_delay_ms", "delay must be 0..60000 ms");
+    if (c.wifi.idle_off_s < 30 || c.wifi.idle_off_s > 3600) r.add("wifi.idle_off_s", "idle timeout must be 30..3600 s");
     return r;
 }
 
@@ -269,6 +272,8 @@ void toJson(const Config& c, JsonObject o) {
     w["channel"] = c.wifi.channel;
     w["tx_power_dbm"] = r3(c.wifi.tx_power_dbm);
     w["on_delay_ms"] = c.wifi.on_delay_ms;
+    w["idle_off"] = c.wifi.idle_off;
+    w["idle_off_s"] = c.wifi.idle_off_s;
 }
 
 // ---- merge helpers ---------------------------------------------------------
@@ -434,6 +439,8 @@ void mergeJson(JsonVariantConst in, Config& c, ValidationResult& errs) {
         m.integer(w, "wifi", "channel", c.wifi.channel, 0, 255);
         m.real(w, "wifi", "tx_power_dbm", c.wifi.tx_power_dbm);
         m.integer(w, "wifi", "on_delay_ms", c.wifi.on_delay_ms, 0, 65535);
+        m.boolean(w, "wifi", "idle_off", c.wifi.idle_off);
+        m.integer(w, "wifi", "idle_off_s", c.wifi.idle_off_s, 0, 65535);
     }
 }
 

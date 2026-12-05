@@ -60,6 +60,9 @@ goggles, a logic analyzer (≥ 8 MHz sample rate for 420 kbaud; ≥ 24 MHz for
 - [ ] Arm, then switch the transmitter off (link lost while armed). Wi-Fi stays off until the link returns *and* shows disarmed.
 - [ ] Bench with the ELRS link never up: Wi-Fi comes on about 2 s after boot.
 - [ ] Hold BOOT for 3 s: the AP is forced on for 5 minutes, even while armed. The UI shows the remaining time.
+- [ ] Idle timeout off (default): with no client connected, the AP stays on indefinitely (check after 10 min).
+- [ ] Enable *Turn off when idle* with 30 s, save, disconnect the phone: the AP disappears after about 30 s (CLI log: `wifi: no client for 30 s, turning off`). With a phone connected it never turns off.
+- [ ] After an idle turn-off: arm then disarm (props off!) brings the AP back after `on_delay`; repeat and use BOOT 3 s instead; repeat and power-cycle instead.
 - [ ] While armed or latched, Save, OTA, factory reset, reboot and passthrough are refused (UI and CLI).
 
 ## 8. Flash writes vs. the bridge

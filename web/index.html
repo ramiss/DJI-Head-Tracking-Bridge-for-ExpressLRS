@@ -171,6 +171,10 @@ progress{width:100%}
         <div class="f"><label>Channel</label><input type="number" min="1" max="13" data-k="wifi.channel"></div>
         <div class="f"><label>TX power (dBm)</label><select data-k="wifi.tx_power_dbm" data-num="1" id="txpSel"></select></div>
         <div class="f"><label>On delay after disarm (ms)</label><input type="number" min="0" max="60000" data-k="wifi.on_delay_ms"></div>
+        <div class="f"><label>Turn off when idle</label><input type="checkbox" data-k="wifi.idle_off"></div>
+        <div class="f"><label>Idle timeout (s)</label><input type="number" min="30" max="3600" data-k="wifi.idle_off_s"></div>
+        <div class="err" data-err="wifi.idle_off_s" style="margin:-4px 0 6px 150px"></div>
+        <div class="dim" style="margin:-4px 0 8px 150px;font-size:12px">Off by default. When on, Wi-Fi turns off after this long with no phone or PC connected (less heat). To get it back: arm then disarm (props off!), power-cycle, or hold BOOT 3 s.</div>
         <p class="dim">AP settings take effect the next time Wi-Fi starts (after a reboot or an arm/disarm cycle). Wi-Fi switches off when armed. To force it on, hold BOOT for 3 s (on for 5 minutes).</p>
       </div>
       <div class="card"><h2>Configuration</h2>
@@ -402,7 +406,7 @@ function render(){
   p+=pill(st.armed?"ARMED":(st.armed_latched?"armed (link lost)":"disarmed"),st.armed||st.armed_latched?"bad":"ok");
   st.axes.forEach((a,i)=>p+=pill(`${AX[i]}: ${a.state}`,stCls[a.state]));
   if(st.pt.active)p+=pill("RX FLASHING MODE","bad");
-  p+=pill(`Wi-Fi ${st.wifi.clients} client(s)${st.wifi.forced_s?` · forced ${st.wifi.forced_s}s`:""}`);
+  p+=pill(`Wi-Fi ${st.wifi.clients} client(s)${st.wifi.forced_s?` · forced ${st.wifi.forced_s}s`:""}${st.wifi.idle_off_in_s&&st.wifi.idle_off_in_s<=120?` · idle off in ${st.wifi.idle_off_in_s}s`:""}`);
   $("#pills").innerHTML=p;
   setBars("#barsIn","#lblIn",st.rc_in,null);
   setBars("#barsSb","#lblSb",st.sbus,src);

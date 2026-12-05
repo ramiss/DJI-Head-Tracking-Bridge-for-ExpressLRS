@@ -44,8 +44,28 @@ bool WifiPolicy::update(const Inputs& in) {
     }
 
     bool on = !armed_latch_ && disarmed_valid_ && (now - disarmed_since_) >= in.on_delay_ms;
-    want_on_ = forced_ || on;
+
+    // --- Idle timeout ---
+    if (armed_latch_ || forced_ || in.idle_off_ms == 0) idle_off_ = false;  // arm / BOOT / disabled
+    bool want = forced_ || (on && !idle_off_);
+    if (want && !forced_ && in.idle_off_ms) {
+        if (!idle_timing_ || !want_on_ || in.clients > 0) {
+            idle_since_ = now;  // just came on, or someone is connected
+            idle_timing_ = true;
+        } else if ((now - idle_since_) >= in.idle_off_ms) {
+            idle_off_ = true;
+            want = false;
+        }
+    }
+    if (!want || forced_ || !in.idle_off_ms) idle_timing_ = false;
+    want_on_ = want;
     return want_on_;
+}
+
+uint32_t WifiPolicy::idleRemainingMs(uint32_t now_ms, uint32_t idle_off_ms) const {
+    if (!idle_timing_ || !idle_off_ms) return 0;
+    uint32_t el = now_ms - idle_since_;
+    return el >= idle_off_ms ? 0 : idle_off_ms - el;
 }
 
 uint32_t WifiPolicy::forcedRemainingMs(uint32_t now_ms) const {

@@ -73,8 +73,17 @@ void loop() {
         armed = s.armed;
     }
     Config c = cfgmgr::current();
-    WifiPolicy::Inputs in{(uint32_t)millis(), link, armed, digitalRead(PIN_BOOT_BUTTON) == LOW,
-                          c.wifi.on_delay_ms};
+    static uint32_t clients = 0, last_count_ms = 0;
+    const uint32_t now = millis();
+    if (!s_on) {
+        clients = 0;
+    } else if (now - last_count_ms >= 250) {
+        last_count_ms = now;
+        clients = (uint32_t)WiFi.softAPgetStationNum();
+    }
+    WifiPolicy::Inputs in{now, link, armed, digitalRead(PIN_BOOT_BUTTON) == LOW, c.wifi.on_delay_ms};
+    in.clients = clients;
+    in.idle_off_ms = c.wifi.idle_off ? (uint32_t)c.wifi.idle_off_s * 1000u : 0;
     bool want = s_policy.update(in);
     supervisor::setArmedLatched(s_policy.armedLatched());
     // After a crash or watchdog reset, the Wi-Fi/web code is the likeliest
@@ -89,11 +98,18 @@ void loop() {
         want = false;
     }
     if (want && !s_on) turnOn();
-    if (!want && s_on) turnOff();
+    if (!want && s_on) {
+        if (s_policy.idleOff()) usb::log("wifi: no client for %u s, turning off (arm+disarm, BOOT or restart brings it back)", c.wifi.idle_off_s);
+        turnOff();
+    }
 }
 
 bool isOn() { return s_on; }
 uint32_t forcedRemainingMs() { return s_policy.forcedRemainingMs(millis()); }
+uint32_t idleOffRemainingMs() {
+    Config c = cfgmgr::current();
+    return s_policy.idleRemainingMs(millis(), c.wifi.idle_off ? (uint32_t)c.wifi.idle_off_s * 1000u : 0);
+}
 int clientCount() { return s_on ? WiFi.softAPgetStationNum() : 0; }
 const char* ssid() { return s_ssid; }
 

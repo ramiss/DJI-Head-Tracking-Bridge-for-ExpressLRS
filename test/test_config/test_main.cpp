@@ -45,6 +45,8 @@ static void test_defaults_valid_and_as_specified() {
     TEST_ASSERT_EQUAL(500, c.sbus_hold_ms);
     TEST_ASSERT_EQUAL_STRING("htbridge", c.wifi.password);
     TEST_ASSERT_EQUAL(2000, c.wifi.on_delay_ms);
+    TEST_ASSERT_FALSE(c.wifi.idle_off);  // must stay off by default (BOOT not reachable in the airframe)
+    TEST_ASSERT_EQUAL(300, c.wifi.idle_off_s);
     TEST_ASSERT_TRUE(c.ht_enabled);
 }
 
@@ -53,6 +55,8 @@ static void test_json_roundtrip() {
     c.crsf_baud = 921600;
     c.bridge_mode = BridgeMode::StoreForward;
     c.sbus_fast = true;
+    c.wifi.idle_off = true;
+    c.wifi.idle_off_s = 600;
     c.axis[AXIS_YAW].reverse = true;
     c.axis[AXIS_YAW].deadband = 0.05f;
     c.axis[AXIS_YAW].expo = 0.3f;
@@ -191,6 +195,7 @@ static void test_field_validation() {
     c.wifi.password[1] = 0;
     c.wifi.channel = 14;
     c.wifi.tx_power_dbm = 12.3f;
+    c.wifi.idle_off_s = 29;
     ValidationResult v = validate(c);
     TEST_ASSERT_TRUE(v.has("link.crsf_baud"));
     TEST_ASSERT_TRUE(v.has("ht.axes.pitch.in_min"));
@@ -202,6 +207,7 @@ static void test_field_validation() {
     TEST_ASSERT_TRUE(v.has("wifi.password"));
     TEST_ASSERT_TRUE(v.has("wifi.channel"));
     TEST_ASSERT_TRUE(v.has("wifi.tx_power_dbm"));
+    TEST_ASSERT_TRUE(v.has("wifi.idle_off_s"));
     for (size_t i = 0; i < kNumCrsfBauds; i++) {
         Config d = defaultConfig();
         d.crsf_baud = kCrsfBauds[i];

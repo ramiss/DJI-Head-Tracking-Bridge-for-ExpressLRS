@@ -24,6 +24,63 @@ static bool stepFor(uint32_t ms, bool link, bool armed, bool btn = false) {
     return on;
 }
 
+// Idle timeout: clients connected count, step of 10 ms.
+static bool stepIdle(uint32_t ms, bool link, bool armed, uint32_t clients, uint32_t idle_ms, bool btn = false) {
+    bool on = false;
+    for (uint32_t i = 0; i < ms; i += 10) {
+        t += 10;
+        WifiPolicy::Inputs in{t, link, armed, btn, 2000};
+        in.clients = clients;
+        in.idle_off_ms = idle_ms;
+        on = pol.update(in);
+    }
+    return on;
+}
+
+static void test_idle_timeout_disabled_stays_on() {
+    pol = WifiPolicy();
+    t = 0;
+    TEST_ASSERT_TRUE(stepIdle(3600000, false, false, 0, 0));  // an hour, no client, feature off
+}
+
+static void test_idle_timeout_turns_off_without_clients() {
+    pol = WifiPolicy();
+    t = 0;
+    TEST_ASSERT_TRUE(stepIdle(2100, true, false, 0, 300000));    // on after the on-delay
+    TEST_ASSERT_TRUE(stepIdle(299000, true, false, 0, 300000));  // still on just before 5 min
+    TEST_ASSERT_FALSE(stepIdle(2000, true, false, 0, 300000));   // off
+    TEST_ASSERT_TRUE(pol.idleOff());
+    TEST_ASSERT_FALSE(stepIdle(600000, true, false, 0, 300000)); // stays off
+}
+
+static void test_idle_timeout_client_keeps_it_on_and_restarts_timer() {
+    pol = WifiPolicy();
+    t = 0;
+    stepIdle(2100, true, false, 0, 300000);
+    TEST_ASSERT_TRUE(stepIdle(200000, true, false, 0, 300000));
+    TEST_ASSERT_TRUE(stepIdle(3600000, true, false, 1, 300000));  // phone connected for an hour
+    TEST_ASSERT_TRUE(stepIdle(290000, true, false, 0, 300000));   // left: timer starts again
+    TEST_ASSERT_FALSE(stepIdle(20000, true, false, 0, 300000));
+}
+
+static void test_idle_off_cleared_by_arm_disarm() {
+    pol = WifiPolicy();
+    t = 0;
+    stepIdle(2100, true, false, 0, 30000);
+    TEST_ASSERT_FALSE(stepIdle(31000, true, false, 0, 30000));
+    TEST_ASSERT_FALSE(stepIdle(1000, true, true, 0, 30000));      // arm (props off)
+    TEST_ASSERT_FALSE(pol.idleOff());
+    TEST_ASSERT_TRUE(stepIdle(2100, true, false, 0, 30000));      // disarm: back after on-delay
+}
+
+static void test_idle_off_cleared_by_boot_button() {
+    pol = WifiPolicy();
+    t = 0;
+    stepIdle(2100, false, false, 0, 30000);
+    TEST_ASSERT_FALSE(stepIdle(31000, false, false, 0, 30000));
+    TEST_ASSERT_TRUE(stepIdle(3100, false, false, 0, 30000, true));  // hold BOOT 3 s
+}
+
 static void test_bench_never_linked_turns_on_after_delay() {
     pol = WifiPolicy();
     t = 0;
@@ -107,6 +164,11 @@ static void test_spsc_ring() {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_bench_never_linked_turns_on_after_delay);
+    RUN_TEST(test_idle_timeout_disabled_stays_on);
+    RUN_TEST(test_idle_timeout_turns_off_without_clients);
+    RUN_TEST(test_idle_timeout_client_keeps_it_on_and_restarts_timer);
+    RUN_TEST(test_idle_off_cleared_by_arm_disarm);
+    RUN_TEST(test_idle_off_cleared_by_boot_button);
     RUN_TEST(test_off_on_arm_on_after_disarm_delay);
     RUN_TEST(test_link_lost_while_armed_stays_off);
     RUN_TEST(test_reboot_mid_flight_does_not_light_ap_before_first_frame);

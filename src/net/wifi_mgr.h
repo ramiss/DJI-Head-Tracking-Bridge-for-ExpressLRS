@@ -13,6 +13,7 @@ void loop();  // ~every 10 ms from the system task
 
 bool isOn();
 uint32_t forcedRemainingMs();
+uint32_t idleOffRemainingMs();  // 0 = idle timeout not counting
 int clientCount();
 const char* ssid();
 

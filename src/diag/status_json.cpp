@@ -207,6 +207,7 @@ size_t buildJson(char* buf, size_t cap) {
     JsonObject w = d["wifi"].to<JsonObject>();
     w["on"] = wifi::isOn();
     w["forced_s"] = wifi::forcedRemainingMs() / 1000;
+    w["idle_off_in_s"] = (wifi::idleOffRemainingMs() + 999) / 1000;
     w["clients"] = wifi::clientCount();
     w["ssid"] = wifi::ssid();
 

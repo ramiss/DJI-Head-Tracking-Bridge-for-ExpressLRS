@@ -48,6 +48,8 @@ struct WifiCfg {
     uint8_t channel;      // 1..13
     float tx_power_dbm;   // one of kTxPowersDbm
     uint16_t on_delay_ms; // Wi-Fi back on after this long disarmed
+    bool idle_off;        // turn Wi-Fi off after idle_off_s with no client (default off)
+    uint16_t idle_off_s;  // 30..3600
 };
 
 struct Config {
