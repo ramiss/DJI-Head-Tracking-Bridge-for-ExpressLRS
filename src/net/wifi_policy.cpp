@@ -26,6 +26,7 @@ bool WifiPolicy::update(const Inputs& in) {
 
     // --- Arm state ---
     if (in.link_up && in.armed) {
+        if (!armed_latch_) armed_since_ = now;
         armed_latch_ = true;
         disarmed_valid_ = false;
     } else if (in.link_up) {
@@ -47,8 +48,19 @@ bool WifiPolicy::update(const Inputs& in) {
 
     // --- Idle timeout ---
     if (armed_latch_ || forced_ || in.idle_off_ms == 0) idle_off_ = false;  // arm / BOOT / disabled
-    bool want = forced_ || (on && !idle_off_);
-    if (want && !forced_ && in.idle_off_ms) {
+    // Keep an AP that is already on (never start one while armed):
+    //  * stay_on_armed: through arming and the on-delay after disarming (no blip);
+    //  * otherwise for arm_grace_ms after arming if a client is connected, so the
+    //    web UI can show "Wi-Fi is disabled while armed".
+    bool keep = false;
+    if (want_on_) {
+        if (in.stay_on_armed)
+            keep = true;
+        else if (armed_latch_ && in.clients > 0 && (now - armed_since_) < in.arm_grace_ms)
+            keep = true;
+    }
+    bool want = forced_ || ((on || keep) && !idle_off_);
+    if (want && !forced_ && !armed_latch_ && in.idle_off_ms) {
         if (!idle_timing_ || !want_on_ || in.clients > 0) {
             idle_since_ = now;  // just came on, or someone is connected
             idle_timing_ = true;
@@ -57,7 +69,7 @@ bool WifiPolicy::update(const Inputs& in) {
             want = false;
         }
     }
-    if (!want || forced_ || !in.idle_off_ms) idle_timing_ = false;
+    if (!want || forced_ || armed_latch_ || !in.idle_off_ms) idle_timing_ = false;  // restarts after disarm
     want_on_ = want;
     return want_on_;
 }

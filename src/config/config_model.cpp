@@ -77,6 +77,7 @@ Config defaultConfig() {
     c.wifi.on_delay_ms = 2000;
     c.wifi.idle_off = false;  // off by default: the BOOT button is usually not reachable in the airframe
     c.wifi.idle_off_s = 300;
+    c.wifi.stay_on_armed = false;  // spec: Wi-Fi off when armed
     return c;
 }
 
@@ -274,6 +275,7 @@ void toJson(const Config& c, JsonObject o) {
     w["on_delay_ms"] = c.wifi.on_delay_ms;
     w["idle_off"] = c.wifi.idle_off;
     w["idle_off_s"] = c.wifi.idle_off_s;
+    w["stay_on_armed"] = c.wifi.stay_on_armed;
 }
 
 // ---- merge helpers ---------------------------------------------------------
@@ -441,6 +443,7 @@ void mergeJson(JsonVariantConst in, Config& c, ValidationResult& errs) {
         m.integer(w, "wifi", "on_delay_ms", c.wifi.on_delay_ms, 0, 65535);
         m.boolean(w, "wifi", "idle_off", c.wifi.idle_off);
         m.integer(w, "wifi", "idle_off_s", c.wifi.idle_off_s, 0, 65535);
+        m.boolean(w, "wifi", "stay_on_armed", c.wifi.stay_on_armed);
     }
 }
 

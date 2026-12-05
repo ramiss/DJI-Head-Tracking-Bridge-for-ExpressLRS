@@ -16,6 +16,9 @@ namespace wifi {
 
 namespace {
 WifiPolicy s_policy;
+// After arming, the AP stays up this long if a client is connected, so the web
+// UI receives the armed state (20 Hz) and shows "Wi-Fi is disabled while armed".
+constexpr uint32_t kArmGraceMs = 1000;
 bool s_on = false;
 char s_ssid[33];
 const IPAddress kApIp(192, 168, 4, 1);
@@ -84,6 +87,8 @@ void loop() {
     WifiPolicy::Inputs in{now, link, armed, digitalRead(PIN_BOOT_BUTTON) == LOW, c.wifi.on_delay_ms};
     in.clients = clients;
     in.idle_off_ms = c.wifi.idle_off ? (uint32_t)c.wifi.idle_off_s * 1000u : 0;
+    in.arm_grace_ms = kArmGraceMs;
+    in.stay_on_armed = c.wifi.stay_on_armed;
     bool want = s_policy.update(in);
     supervisor::setArmedLatched(s_policy.armedLatched());
     // After a crash or watchdog reset, the Wi-Fi/web code is the likeliest
@@ -97,7 +102,9 @@ void loop() {
         }
         want = false;
     }
-    if (want && !s_on) turnOn();
+    // Never start Wi-Fi while armed (it may write PHY calibration to flash),
+    // except when forced with the BOOT button (recovery).
+    if (want && !s_on && (!s_policy.armedLatched() || s_policy.forced())) turnOn();
     if (!want && s_on) {
         if (s_policy.idleOff()) usb::log("wifi: no client for %u s, turning off (arm+disarm, BOOT or restart brings it back)", c.wifi.idle_off_s);
         turnOff();

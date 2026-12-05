@@ -55,7 +55,11 @@ goggles, a logic analyzer (≥ 8 MHz sample rate for 420 kbaud; ≥ 24 MHz for
 - [ ] No step changes are visible in any of the above on the FC's receiver graph.
 
 ## 7. Wi-Fi policy and recovery
-- [ ] Arm the FC (props off!). Wi-Fi switches off **immediately**: the AP disappears.
+- [ ] Arm the FC (props off!) with no client connected. Wi-Fi switches off **immediately**: the AP disappears.
+- [ ] Arm with the web UI open. The *Armed* banner appears with "Wi-Fi is disabled while armed", then the page goes offline about 1 s later. The banner stays visible.
+- [ ] *Keep on while armed* enabled and saved: arm with the UI open. The banner says "Wi-Fi stays on while armed", the page stays live, Save/OTA/reboot are refused. Disarm: the page stays live (no drop during the on-delay).
+- [ ] *Keep on while armed* enabled, Wi-Fi off (e.g. arm within 2 s of boot on the bench, or after an idle turn-off): Wi-Fi does **not** start while armed; it comes on after disarm.
+- [ ] *Keep on while armed* with a 2.4 GHz ELRS link: compare LQ/RSSI at range with the AP on vs. off before flying with it.
 - [ ] Disarm. Wi-Fi comes back after `on_delay` (2 s by default).
 - [ ] Arm, then switch the transmitter off (link lost while armed). Wi-Fi stays off until the link returns *and* shows disarmed.
 - [ ] Bench with the ELRS link never up: Wi-Fi comes on about 2 s after boot.

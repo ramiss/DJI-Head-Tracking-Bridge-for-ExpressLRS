@@ -1,6 +1,9 @@
 // Wi-Fi on/off policy (pure C++).
 //
-//  * Off immediately when armed.
+//  * Off when armed: immediately if no client is connected, otherwise after
+//    arm_grace_ms (so the web UI can show "Wi-Fi is disabled while armed").
+//  * Optional stay_on_armed: an AP that is already on when arming stays on.
+//    Wi-Fi is never *started* while armed (starting can write flash).
 //  * Back on after `on_delay_ms` of continuously seen disarmed state.
 //  * Link lost while armed: stays off until a disarmed state is seen.
 //  * Link never came up since boot (bench): on (after the same delay, so a
@@ -28,6 +31,8 @@ class WifiPolicy {
         uint32_t on_delay_ms;
         uint32_t clients = 0;      // stations connected to the AP
         uint32_t idle_off_ms = 0;  // 0 = no idle timeout
+        uint32_t arm_grace_ms = 0; // AP stays up this long after arming if a client is connected
+        bool stay_on_armed = false;
     };
 
     // Returns true if Wi-Fi should be on.
@@ -43,6 +48,7 @@ class WifiPolicy {
 
    private:
     bool armed_latch_ = false;
+    uint32_t armed_since_ = 0;
     bool disarmed_valid_ = false;
     uint32_t disarmed_since_ = 0;
 

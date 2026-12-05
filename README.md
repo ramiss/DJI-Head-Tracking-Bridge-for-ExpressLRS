@@ -177,7 +177,16 @@ Passthrough is refused while armed. Details: [docs/PASSTHROUGH.md](docs/PASSTHRO
 
 ## Wi-Fi behaviour and recovery
 
-- The AP is **off immediately when armed**.
+- The AP is **off when armed**: immediately if nothing is connected. With a phone
+  or laptop connected it stays up 1 s longer, so the web UI can show
+  *"Wi-Fi is disabled while armed"* before the page disconnects. Saving,
+  firmware update, reboot and receiver flashing are refused from the moment you arm.
+- **Keep on while armed (optional, off by default):** Wi-Fi that is on when you
+  arm stays on, through arming and disarming. It never *starts* while armed
+  (starting can write calibration data to flash). Everything refused while armed
+  is still refused. The RC link runs on its own core either way, but the AP is a
+  2.4 GHz transmitter next to your receiver and adds heat: with a 2.4 GHz ELRS
+  link, range-test before flying with this on.
 - It comes back `on delay` (2 s by default) after a disarmed state is seen.
 - If the link is lost while armed, it stays off until a disarmed state is seen again.
 - On the bench, with the link never up, it comes on about 2 s after boot.

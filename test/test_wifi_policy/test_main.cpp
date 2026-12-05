@@ -37,6 +37,68 @@ static bool stepIdle(uint32_t ms, bool link, bool armed, uint32_t clients, uint3
     return on;
 }
 
+// Arming: grace with a client connected, optional stay-on.
+static bool stepArm(uint32_t ms, bool armed, uint32_t clients, bool stay, uint32_t idle_ms = 0) {
+    bool on = false;
+    for (uint32_t i = 0; i < ms; i += 10) {
+        t += 10;
+        WifiPolicy::Inputs in{t, true, armed, false, 2000};
+        in.clients = clients;
+        in.idle_off_ms = idle_ms;
+        in.arm_grace_ms = 1000;
+        in.stay_on_armed = stay;
+        on = pol.update(in);
+    }
+    return on;
+}
+
+static void test_arm_without_client_turns_off_immediately() {
+    pol = WifiPolicy();
+    t = 0;
+    TEST_ASSERT_TRUE(stepArm(2100, false, 0, false));
+    TEST_ASSERT_FALSE(stepArm(10, true, 0, false));
+    TEST_ASSERT_TRUE(pol.armedLatched());
+}
+
+static void test_arm_with_client_grace_then_off() {
+    pol = WifiPolicy();
+    t = 0;
+    TEST_ASSERT_TRUE(stepArm(2100, false, 1, false));
+    TEST_ASSERT_TRUE(stepArm(10, true, 1, false));    // banner time
+    TEST_ASSERT_TRUE(pol.armedLatched());             // refusals apply at once
+    TEST_ASSERT_TRUE(stepArm(900, true, 1, false));
+    TEST_ASSERT_FALSE(stepArm(200, true, 1, false));  // off after 1 s
+    TEST_ASSERT_FALSE(stepArm(5000, true, 1, false)); // and stays off
+}
+
+static void test_stay_on_armed_keeps_running_ap() {
+    pol = WifiPolicy();
+    t = 0;
+    TEST_ASSERT_TRUE(stepArm(2100, false, 0, true));
+    TEST_ASSERT_TRUE(stepArm(600000, true, 0, true));  // armed 10 min, still on
+    TEST_ASSERT_TRUE(pol.armedLatched());
+    TEST_ASSERT_TRUE(stepArm(10, false, 0, true));      // disarm: no off-blip during the on-delay
+    TEST_ASSERT_TRUE(stepArm(5000, false, 0, true));
+}
+
+static void test_stay_on_armed_never_starts_wifi() {
+    pol = WifiPolicy();
+    t = 0;
+    TEST_ASSERT_FALSE(stepArm(500, false, 0, true));   // on-delay not over: still off
+    TEST_ASSERT_FALSE(stepArm(60000, true, 0, true));  // armed: must not start
+    TEST_ASSERT_TRUE(stepArm(2100, false, 0, true));   // disarmed: on after the delay
+}
+
+static void test_stay_on_armed_idle_timer_paused_and_restarted() {
+    pol = WifiPolicy();
+    t = 0;
+    stepArm(2100, false, 0, true, 30000);
+    TEST_ASSERT_TRUE(stepArm(20000, false, 0, true, 30000));
+    TEST_ASSERT_TRUE(stepArm(60000, true, 0, true, 30000));   // armed: no idle turn-off
+    TEST_ASSERT_TRUE(stepArm(20000, false, 0, true, 30000));  // timer restarted at disarm
+    TEST_ASSERT_FALSE(stepArm(11000, false, 0, true, 30000));
+}
+
 static void test_idle_timeout_disabled_stays_on() {
     pol = WifiPolicy();
     t = 0;
@@ -164,6 +226,11 @@ static void test_spsc_ring() {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_bench_never_linked_turns_on_after_delay);
+    RUN_TEST(test_arm_without_client_turns_off_immediately);
+    RUN_TEST(test_arm_with_client_grace_then_off);
+    RUN_TEST(test_stay_on_armed_keeps_running_ap);
+    RUN_TEST(test_stay_on_armed_never_starts_wifi);
+    RUN_TEST(test_stay_on_armed_idle_timer_paused_and_restarted);
     RUN_TEST(test_idle_timeout_disabled_stays_on);
     RUN_TEST(test_idle_timeout_turns_off_without_clients);
     RUN_TEST(test_idle_timeout_client_keeps_it_on_and_restarts_timer);

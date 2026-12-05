@@ -95,7 +95,7 @@ progress{width:100%}
   <div class="banner warn" id="negBanner"><b>CRSF baud negotiation detected.</b><span>v1 does not follow negotiated baud changes. Disable it on the FC: <span class="mono">set crsf_use_negotiated_baud = OFF</span>. <span id="negInfo"></span></span></div>
   <div class="banner bad" id="safeBanner"><b>Safe mode: head tracking is OFF.</b><span>The bridge restarted after <span id="safeCount">-</span> faults in a row (last: <span id="safeWhy">-</span>), so it is running as a plain transparent pipe. Check the settings, then reboot or power-cycle to leave safe mode.</span></div>
   <div class="banner warn" id="faultBanner"><b>Last restart was caused by a fault:</b><span id="faultWhy">-</span><span class="dim">The FC output was silenced (RX failsafe) before the restart.</span><span class="dim" id="wifiLockNote"> After this crash, Wi-Fi only comes on with the BOOT button (hold 3 s) until you power-cycle or reboot.</span></div>
-  <div class="banner warn" id="armBanner"><b>Armed.</b><span>Saving, firmware update, factory reset, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) are refused while armed. The RC link itself is never affected.</span></div>
+  <div class="banner warn" id="armBanner"><b>Armed.</b><span><b id="armWifi"></b> Saving, firmware update, factory reset, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) are refused while armed. The RC link itself is never affected.</span></div>
 
   <!-- LIVE -->
   <section id="live" class="on">
@@ -175,7 +175,9 @@ progress{width:100%}
         <div class="f"><label>Idle timeout (s)</label><input type="number" min="30" max="3600" data-k="wifi.idle_off_s"></div>
         <div class="err" data-err="wifi.idle_off_s" style="margin:-4px 0 6px 150px"></div>
         <div class="dim" style="margin:-4px 0 8px 150px;font-size:12px">Off by default. When on, Wi-Fi turns off after this long with no phone or PC connected (less heat). To get it back: arm then disarm (props off!), power-cycle, or hold BOOT 3 s.</div>
-        <p class="dim">AP settings take effect the next time Wi-Fi starts (after a reboot or an arm/disarm cycle). Wi-Fi switches off when armed. To force it on, hold BOOT for 3 s (on for 5 minutes).</p>
+        <div class="f"><label>Keep on while armed</label><input type="checkbox" data-k="wifi.stay_on_armed"></div>
+        <div class="dim" style="margin:-4px 0 8px 150px;font-size:12px">Off by default. When on, Wi-Fi that is on when you arm stays on (it never starts while armed). Saving, firmware update, reboot and receiver flashing are still refused while armed. The RC link runs on its own core either way, but the AP is a 2.4 GHz transmitter next to your receiver and adds heat: with a 2.4 GHz ELRS link, range-test before flying with this on.</div>
+        <p class="dim">AP settings take effect the next time Wi-Fi starts (after a reboot or an arm/disarm cycle). Wi-Fi switches off when armed (unless kept on above). To force it on, hold BOOT for 3 s (on for 5 minutes).</p>
       </div>
       <div class="card"><h2>Configuration</h2>
         <div class="row">
@@ -438,6 +440,7 @@ function render(){
   $("#negInfo").textContent=neg?`(proposals: ${st.baud_neg.proposals}, last proposed ${st.baud_neg.proposed}; FC ${st.baud_neg.responses?(st.baud_neg.accepted?"ACCEPTED":"rejected"):"no response"})`:"";
   $("#negT").innerHTML=row("RX→FC proposals",st.baud_neg.proposals)+row("last proposed baud",st.baud_neg.proposed||"-")+row("FC responses",st.baud_neg.responses)+row("last FC answer",st.baud_neg.responses?(st.baud_neg.accepted?"accepted (baud will change!)":"rejected"):"-");
   $("#armBanner").classList.toggle("show",!!(st.armed||st.armed_latched));
+  $("#armWifi").textContent=st.wifi.stay_armed?"Wi-Fi stays on while armed (Wi-Fi tab setting).":`Wi-Fi is disabled while armed: this page disconnects now and reconnects about ${cfg?Math.round(cfg.wifi.on_delay_ms/100)/10:2} s after you disarm.`;
   $("#safeBanner").classList.toggle("show",!!st.sys.safe_mode);$("#safeCount").textContent=st.sys.fault_restarts;$("#safeWhy").textContent=st.sys.last_reset;
   $("#faultBanner").classList.toggle("show",!st.sys.safe_mode&&!!st.sys.last_reset_fault);$("#faultWhy").textContent=st.sys.last_reset;$("#wifiLockNote").style.display=st.sys.wifi_locked?"":"none";
   $("#sysT").innerHTML=row("firmware",st.sys.fw+(meta?` (${meta.build})`:""))+row("uptime",(st.t/1000).toFixed(0)+" s")+row("boot → bridge",st.sys.boot_to_bridge_us+" µs")+row("bridge loop",st.sys.loops_per_s.toLocaleString()+" /s")+row("max core-1 stall seen",st.sys.max_stall_ms+" ms")+row("chip temperature",st.sys.temp_c!=null?st.sys.temp_c+" °C":"—")+row("free heap",st.sys.heap)+row("last reset",st.sys.last_reset)+row("fault restarts in a row",st.sys.fault_restarts)+row("safe mode",st.sys.safe_mode?"ON (head tracking off)":"off")+row("Wi-Fi after crash",st.sys.wifi_locked?"BOOT button only":"normal")+row("config source",st.sys.cfg_load)+row("SSID",st.wifi.ssid);

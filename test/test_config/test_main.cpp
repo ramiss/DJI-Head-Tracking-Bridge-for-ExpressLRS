@@ -47,6 +47,7 @@ static void test_defaults_valid_and_as_specified() {
     TEST_ASSERT_EQUAL(2000, c.wifi.on_delay_ms);
     TEST_ASSERT_FALSE(c.wifi.idle_off);  // must stay off by default (BOOT not reachable in the airframe)
     TEST_ASSERT_EQUAL(300, c.wifi.idle_off_s);
+    TEST_ASSERT_FALSE(c.wifi.stay_on_armed);  // spec: Wi-Fi off when armed
     TEST_ASSERT_TRUE(c.ht_enabled);
 }
 
@@ -57,6 +58,7 @@ static void test_json_roundtrip() {
     c.sbus_fast = true;
     c.wifi.idle_off = true;
     c.wifi.idle_off_s = 600;
+    c.wifi.stay_on_armed = true;
     c.axis[AXIS_YAW].reverse = true;
     c.axis[AXIS_YAW].deadband = 0.05f;
     c.axis[AXIS_YAW].expo = 0.3f;
