@@ -1,19 +1,27 @@
 #include "usb/usb_mgr.h"
 
 #include <Arduino.h>
+#if !HTB_DIAG
 #include <USB.h>
+#endif
 #include <atomic>
 #include <stdarg.h>
 
 #include "bridge/bridge_core.h"
+#if !HTB_DIAG
 #include "esp32-hal-tinyusb.h"
+#endif
 #include "config/config_manager.h"
 #include "diag/status_json.h"
 #include "diag/supervisor.h"
 #include "usb/bf_cli.h"
 #include "version.h"
 
-#if !ARDUINO_USB_CDC_ON_BOOT || ARDUINO_USB_MODE
+#if HTB_DIAG
+#if !ARDUINO_USB_MODE
+#error "HTB_DIAG builds use the hardware USB-Serial/JTAG (ARDUINO_USB_MODE=1)"
+#endif
+#elif !ARDUINO_USB_CDC_ON_BOOT || ARDUINO_USB_MODE
 #error "HT-Bridge needs TinyUSB CDC: build with -DARDUINO_USB_MODE=0 -DARDUINO_USB_CDC_ON_BOOT=1"
 #endif
 
@@ -22,7 +30,7 @@ namespace usb {
 
 namespace {
 
-std::atomic<bool> s_log{false};
+std::atomic<bool> s_log{HTB_DIAG ? true : false};
 std::atomic<bool> s_pt{false};
 std::atomic<bool> s_exit_req{false};
 std::atomic<uint32_t> s_heartbeat{0};
@@ -32,6 +40,15 @@ SemaphoreHandle_t s_tx_mtx;
 // Write through TinyUSB directly: Arduino's USBCDC::write() silently drops
 // data unless the host asserts DTR, and passthrough must ignore DTR/RTS.
 // Gives up after ~20 ms if the host is not reading (never blocks for long).
+#if HTB_DIAG
+// Diagnostic build: hardware USB-Serial/JTAG (HWCDC has its own TX timeout).
+size_t cdcWrite(const uint8_t* d, size_t n) {
+    xSemaphoreTake(s_tx_mtx, portMAX_DELAY);
+    size_t done = Serial.write(d, n);
+    xSemaphoreGive(s_tx_mtx);
+    return done;
+}
+#else
 size_t cdcWrite(const uint8_t* d, size_t n) {
     if (!tud_ready()) return 0;
     xSemaphoreTake(s_tx_mtx, portMAX_DELAY);
@@ -52,6 +69,7 @@ size_t cdcWrite(const uint8_t* d, size_t n) {
     xSemaphoreGive(s_tx_mtx);
     return done;
 }
+#endif
 
 void writeAll(const char* s, size_t n) { cdcWrite((const uint8_t*)s, n); }
 
@@ -65,6 +83,11 @@ class Host : public CliHost {
     }
 
     bool startPassthrough(uint32_t baud, char* err, size_t n) override {
+#if HTB_DIAG
+        (void)baud;
+        snprintf(err, n, "NOT AVAILABLE IN DIAGNOSTIC BUILD");
+        return false;
+#else
         // Make sure 1200-baud / DTR patterns cannot reset the S3 while the
         // receiver is being flashed through us.
         Serial.enableReboot(false);
@@ -75,6 +98,7 @@ class Host : public CliHost {
         }
         s_pt.store(true);
         return true;
+#endif
     }
 
     void printStatus() override {
@@ -124,6 +148,7 @@ class Host : public CliHost {
 Host s_host;
 UsbCli s_cli(s_host);
 
+#if !HTB_DIAG
 void onCdcEvent(void*, esp_event_base_t, int32_t id, void* data) {
     if (id != ARDUINO_USB_CDC_LINE_CODING_EVENT || !s_pt.load()) return;
     auto* e = (arduino_usb_cdc_event_data_t*)data;
@@ -166,6 +191,9 @@ void pump() {
         xSemaphoreGive(s_tx_mtx);
     }
 }
+#else
+void pump() {}
+#endif
 
 void task(void*) {
     for (;;) {
@@ -194,8 +222,10 @@ void begin() {
     s_tx_mtx = xSemaphoreCreateMutex();
     Serial.setRxBufferSize(4096);
     Serial.setTxTimeoutMs(20);
+#if !HTB_DIAG
     Serial.onEvent(ARDUINO_USB_CDC_LINE_CODING_EVENT, onCdcEvent);
     USB.onEvent(ARDUINO_USB_STOPPED_EVENT, onUsbEvent);
+#endif
     xTaskCreatePinnedToCore(task, "usb", 6144, nullptr, 10, nullptr, 0);
 }
 

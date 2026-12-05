@@ -17,6 +17,13 @@
 
 using namespace htb;
 
+#if HTB_DIAG
+// Bring-up trace straight to the hardware USB-Serial/JTAG port.
+#define DIAG(...) Serial.printf("[diag %lu ms] ", (unsigned long)millis()), Serial.printf(__VA_ARGS__), Serial.print("\r\n")
+#else
+#define DIAG(...) ((void)0)
+#endif
+
 // User LED (active low):
 //   fast blink (100 ms)  passthrough active
 //   solid on             ELRS link up and SBUS frames arriving
@@ -44,10 +51,15 @@ static void updateLed(uint32_t now) {
 static void systemTask(void*) {
     pinMode(PIN_LED, OUTPUT);
     digitalWrite(PIN_LED, HIGH);
+    DIAG("system task on core %d", xPortGetCoreID());
     usb::begin();
+    DIAG("usb begun");
     supervisor::start();
+    DIAG("supervisor started");
     wifi::begin(cfgmgr::current());
+    DIAG("wifi begun (AP comes on ~2 s after boot with no ELRS link)");
     web::begin();
+    DIAG("web begun");
     LiveSnapshot s;
     if (bridge::readSnapshot(s)) usb::log("bridge up %lu us after boot", (unsigned long)s.boot_to_bridge_us);
     BootInfo bi = supervisor::bootInfo();
@@ -66,6 +78,19 @@ static void systemTask(void*) {
             last_rates = now;
             status::tickRates();
         }
+#if HTB_DIAG
+        static uint32_t last_diag = 0;
+        if (now - last_diag >= 2000) {
+            last_diag = now;
+            LiveSnapshot d;
+            bool ok = bridge::readSnapshot(d);
+            DIAG("alive: bridge=%s loops=%lu link=%d armed=%d sbus_frames=%lu rx_bytes=%lu fault=%u wifi=%s ssid=%s clients=%d heap=%u stall_max=%lums",
+                 ok ? "ok" : "NO SNAPSHOT", ok ? (unsigned long)d.loop_iterations : 0ul, ok ? d.link_up : -1,
+                 ok ? d.armed : -1, ok ? (unsigned long)d.sbus_frames : 0ul, ok ? (unsigned long)d.rx2fc.bytes : 0ul,
+                 ok ? d.fault_code : 0, wifi::isOn() ? "ON" : "off", wifi::ssid(), wifi::clientCount(),
+                 (unsigned)ESP.getFreeHeap(), (unsigned long)supervisor::maxObservedStallMs());
+        }
+#endif
     }
 }
 
@@ -74,18 +99,27 @@ void setup() {
     // priority so creating the bridge task does not preempt us before we have
     // handed everything else to core 0.
     vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
+#if HTB_DIAG
+    Serial.begin(115200);
+    delay(1500);  // give the host time to open the port
+    DIAG("HT-Bridge diagnostic build, setup start, esp_reset_reason=%d", (int)esp_reset_reason());
+#else
     esp_log_level_set("*", ESP_LOG_NONE);  // nothing unsolicited on any console
+#endif
 
     // Reset bookkeeping first: why did we restart, and is this safe mode?
     BootInfo boot = supervisor::bootInit();
+    DIAG("boot record: last=%s consecutive=%u safe_mode=%d", reasonName(boot.last), boot.consecutive, boot.safe_mode);
 
     Config cfg;
     store::LoadResult how = store::load(cfg);
     cfgmgr::begin(cfg, how);
+    DIAG("config loaded (%d)", (int)how);
 
     // Bridge first, before Wi-Fi: UARTs + core-1 busy loop.
     bridge::start(cfg, boot.safe_mode);
     disableCore1WDT();
+    DIAG("bridge started");
 
     xTaskCreatePinnedToCore(systemTask, "system", 8192, nullptr, 5, nullptr, 0);
     vTaskDelete(nullptr);  // nothing else ever runs on core 1

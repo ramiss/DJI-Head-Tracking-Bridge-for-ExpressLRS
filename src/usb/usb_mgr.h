@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifndef HTB_DIAG
+#define HTB_DIAG 0  // 1 = bring-up build (hardware USB-Serial/JTAG, verbose)
+#endif
+
 namespace htb {
 namespace usb {
 
