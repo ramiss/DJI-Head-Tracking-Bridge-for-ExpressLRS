@@ -9,6 +9,7 @@
 #include "config/config_manager.h"
 #include "diag/status_json.h"
 #include "diag/supervisor.h"
+#include "net/wifi_mgr.h"
 #include "usb/usb_mgr.h"
 #include "version.h"
 #include "web_index_gz.h"
@@ -24,6 +25,9 @@ AsyncWebSocket s_ws("/ws");
 volatile uint32_t s_reboot_at = 0;
 volatile bool s_reboot_pending = false;
 volatile Reason s_reboot_reason = Reason::UserReboot;
+// The TCP/IP stack only exists once Wi-Fi has been started; AsyncServer::begin()
+// before that asserts (null lwIP core lock) and crash-loops the chip.
+bool s_listening = false;
 
 constexpr size_t kMaxBody = 16 * 1024;
 constexpr uint32_t kWsPeriodMs = 50;  // 20 Hz
@@ -291,12 +295,17 @@ void begin() {
         sendErr(req, 404, "not found");
     });
 
-    s_server.begin();
+    // Listening starts in loop() once the AP is up (see s_listening).
 }
 
 void loop() {
     static uint32_t last_push = 0, last_cleanup = 0;
     uint32_t now = millis();
+    if (!s_listening) {
+        if (!wifi::isOn()) return;  // nothing to serve yet (no reboot can be pending either)
+        s_server.begin();
+        s_listening = true;
+    }
     if (now - last_push >= kWsPeriodMs) {
         last_push = now;
         if (s_ws.count() > 0) {
