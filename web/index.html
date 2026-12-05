@@ -134,6 +134,10 @@ progress{width:100%}
       </div>
       <div id="detectOut" class="dim" style="margin-top:8px"></div>
     </div>
+    <div class="card" id="tgtNote" style="margin-bottom:12px">
+      <div><b>CRSF target</b> overwrites this channel: whatever the receiver sends on it is replaced before it reaches the FC.</div>
+      <div id="tgtWarn"></div>
+    </div>
     <div class="grid" id="axes"></div>
   </section>
 
@@ -234,7 +238,6 @@ function axisCard(a){
   <div class="f"><label>Enabled</label><input type="checkbox" data-k="${k}.enabled"></div>
   <div class="f"><label>SBUS source</label><div class="row" style="flex-wrap:nowrap"><select data-k="${k}.source_sbus_ch" data-num="1">${chOpts(false)}</select><button class="b" data-detect="${a}" title="Move only this axis for 5 s">Detect</button></div></div>
   <div class="f"><label>CRSF target</label><select data-k="${k}.target_crsf_ch" data-num="1">${chOpts(true)}</select></div>
-  <div class="dim" style="margin:-4px 0 6px 150px;font-size:12px">Overwrites this channel: whatever the receiver sends on it is replaced before it reaches the FC.</div>
   <div class="err" data-err="${k}.target_crsf_ch" style="margin:-4px 0 6px 150px"></div>
   ${lim("in")}<div class="err" data-err="${k}.in_min" style="margin:-4px 0 6px 150px"></div>
   <div class="f"><label>Reverse</label><input type="checkbox" data-k="${k}.reverse"></div>
@@ -357,8 +360,38 @@ function pill(t,cls){return `<span class="pill ${cls||""}">${t}</span>`;}
 function row(k,v){return `<tr><th>${k}</th><td class="n">${v}</td></tr>`;}
 function dirTable(d){let s=row("bytes",d.bytes)+row("bytes/s",d.bps)+row("frames ok",d.frames)+row("CRC errors",d.crc)+row("UART overrun",d.ovr)+row("framing / parity",d.fe+" / "+d.pe)+row("TX drops",d.drops);
   for(const [k,v] of Object.entries(d.types||{}))s+=row(`<span class="dim">${k}</span>`,v);return s;}
+// Notices about the CRSF target channels, shown once above the axis cards.
+// "Moving": the receiver's own value on a target channel (before HT-Bridge
+// replaces it) changed by more than 4 us in the last 10 s, i.e. the radio or
+// receiver is using that channel. Fixed notes come from the ELRS receiver
+// source (3.6 / 4.x): CH14 arm copy (4.x), CH15 LQ, CH16 RSSI, except in 16ch mode.
+const tgtMove={};
+const TGT_FIXED={14:"ELRS 4.x copies the arm state to CH14 in every mode except 16ch.",
+  15:"In every ELRS mode except 16ch, the receiver sends link quality (LQ) on CH15.",
+  16:"In every ELRS mode except 16ch, the receiver sends RSSI (dBm) on CH16."};
+function updTgtNote(){
+  if(!cfg||!st||!st.rc_in)return;
+  const now=Date.now(), htOn=!!get(cfg,"ht.enabled");
+  const tOf=n=>get(cfg,"ht.axes."+n+".target_crsf_ch")||0;
+  const chans=[...new Set(AX.map(tOf).filter(c=>c>0))].sort((a,b)=>a-b);
+  if(st.link.up)chans.forEach(c=>{const v=st.rc_in[c-1],m=tgtMove[c];
+    if(!m)tgtMove[c]={ref:v,t:0};else if(Math.abs(v-m.ref)>4){m.ref=v;m.t=now;}});
+  const W=t=>`<div style="color:var(--warn);margin-top:6px">⚠ ${t}</div>`, D=t=>`<div class="dim" style="margin-top:6px">${t}</div>`;
+  const rp=htOn?"HT-Bridge replaces":"With head tracking on, HT-Bridge would replace";
+  let h="";
+  if(!htOn)h+=D("Head tracking is off (master switch): no channel is overwritten right now.");
+  chans.forEach(c=>{
+    const who=AX.filter(n=>tOf(n)===c).join(", "), m=tgtMove[c];
+    if(st.link.up&&m&&m.t&&now-m.t<10000)h+=W(`Your receiver is sending changing values on CH${c} (${who}): ${st.rc_in[c-1]} µs now. ${rp} them, so whatever your radio uses CH${c} for ${htOn?"does":"would"} not reach the FC.`);
+    if(TGT_FIXED[c])h+=D(`CH${c} (${who}): ${TGT_FIXED[c]} ${rp} it. Fine unless your FC or OSD reads it from this channel.`);
+  });
+  if(chans.length&&!st.link.up)h+=D("ELRS link down: can't check whether the receiver uses the target channels.");
+  $("#tgtWarn").innerHTML=h;
+}
+
 function render(){
   if(!st)return;
+  updTgtNote();
   if(det&&st.sbus)det.samples.push(st.sbus.slice());
   const tg=st.targets.filter(x=>x>0), src=st.sources;
   const stCls={live:"ok",parked:"warn","sbus-lost":"bad",disabled:"","no-target":""};

@@ -122,8 +122,31 @@ pio test -e native                  # host unit tests
 ## ELRS receiver settings
 
 - Serial protocol **CRSF**, at the same baud as HT-Bridge.
-- Choose HT target channels that your radio does **not** send (or doesn't use).
-  HT-Bridge overwrites them.
+- **No other ELRS setting is needed for head tracking.** The receiver sends the FC all
+  16 channel slots in every RC frame, in every switch mode. HT-Bridge writes the head-tracking
+  value into the target slot of each frame, at full CRSF resolution, from the O4's SBUS.
+  You do not need a 12ch/16ch switch mode or a "Full" packet rate for the target channels.
+  The head-tracking update rate equals the packet rate (HT-Bridge never creates frames);
+  100 Hz or more is plenty.
+- **A CRSF target is overwritten**: whatever the receiver sends on it never reaches the FC.
+  What the receiver puts in each slot (checked in the ELRS 3.6.4 and 4.1.0 receiver source):
+
+  | Channel | Hybrid / Wide | Full res 8ch / 12ch | Full res 16ch |
+  |---|---|---|---|
+  | CH1–4 | sticks | sticks | sticks |
+  | CH5 | arm | arm | arm |
+  | CH6–12 | radio switches | 8ch: CH6–8 radio · 12ch: CH6–12 radio | radio |
+  | CH13 | not used | not used | radio |
+  | CH14 | ELRS 4.x: copy of the arm state · 3.6: not used | 4.x: arm copy | radio |
+  | CH15 | link quality (LQ) | LQ | radio |
+  | CH16 | RSSI (dBm) | RSSI | radio |
+
+  Good targets: **CH13** in Hybrid/Wide, **CH9–12** in 8ch Full, otherwise any channel
+  your radio leaves unused. CH15/CH16 are fine unless your FC or OSD reads LQ/RSSI from a
+  channel (Betaflight normally takes them from ELRS's link-statistics frames instead).
+  CH1–4, the arm channel and the HT-Bridge switch channels are refused as targets.
+- The **Head Tracking** page warns you if the receiver is sending changing values on a target
+  channel (your radio uses it), and notes CH14–16 as above.
 
 ## DJI goggles settings
 
