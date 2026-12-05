@@ -40,6 +40,10 @@ class EdgeHold {
         uint8_t trace_n = 0;      // valid entries in trace
     };
 
+    // Forget recent values (not the hold): the next frame is not compared with
+    // frames from before a pause (pitch freeze).
+    void clearHistory() { n_ = 0; }
+
     void reset() {
         wraps_ = 0;
         n_ = 0;

@@ -62,6 +62,7 @@ Config defaultConfig() {
     c.ramp_ms = 300;
     c.sbus_timeout_ms = 100;
     c.sbus_hold_ms = 500;
+    c.pitch_freeze = true;
     c.axis[AXIS_PITCH] = defaultAxis(14);
     c.axis[AXIS_YAW] = defaultAxis(15);
     c.axis[AXIS_ROLL] = defaultAxis(16);
@@ -246,6 +247,7 @@ void toJson(const Config& c, JsonObject o) {
     ht["ramp_ms"] = c.ramp_ms;
     ht["sbus_timeout_ms"] = c.sbus_timeout_ms;
     ht["sbus_hold_ms"] = c.sbus_hold_ms;
+    ht["pitch_freeze"] = c.pitch_freeze;
     JsonObject axes = ht["axes"].to<JsonObject>();
     for (int i = 0; i < kNumAxes; i++) {
         const AxisCfg& a = c.axis[i];
@@ -408,6 +410,7 @@ void mergeJson(JsonVariantConst in, Config& c, ValidationResult& errs) {
         m.integer(ht, "ht", "ramp_ms", c.ramp_ms, 0, 65535);
         m.integer(ht, "ht", "sbus_timeout_ms", c.sbus_timeout_ms, 0, 65535);
         m.integer(ht, "ht", "sbus_hold_ms", c.sbus_hold_ms, 0, 65535);
+        m.boolean(ht, "ht", "pitch_freeze", c.pitch_freeze);
         JsonObjectConst axes = ht["axes"];
         if (!axes.isNull()) {
             for (int i = 0; i < kNumAxes; i++) {

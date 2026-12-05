@@ -128,7 +128,7 @@ struct LiveSnapshot {
     uint8_t safe_mode;           // 1 = HT forced off after repeated fault restarts
     uint8_t sbus_fast;           // actual SBUS speed: 1 = 200000, 0 = 100000 (auto-detected)
     uint8_t sbus_locked;         // 1 = speed confirmed by valid frames
-    uint8_t _pad1;
+    uint8_t ht_frozen;           // 1 = yaw/roll frozen (pitch beyond its input limits)
     uint32_t sbus_baud_switches; // auto-detection speed changes since boot
 };
 

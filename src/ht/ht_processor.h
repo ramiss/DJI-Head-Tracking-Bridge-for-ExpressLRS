@@ -81,6 +81,8 @@ class HtProcessor {
     float blend(int i) const { return ax_[i].blend; }
     float recenterOffset(int i) const { return ax_[i].n_rc; }
     int8_t edgeHold(int i) const { return ax_[i].hold; }
+    bool pitchFrozen() const { return frozen_; }  // yaw/roll frozen (pitch beyond its limits)
+    static constexpr float kFreezeHystUs = 10.0f;  // back inside the limit by this much to release
 
    private:
     struct AxisRt {
@@ -118,6 +120,8 @@ class HtProcessor {
     bool disable_active_ = false;
     EdgeDetector recenter_edge_;
     bool recenter_pending_ = false;
+
+    bool frozen_ = false;
 
     bool have_time_ = false;
     uint32_t last_update_us_ = 0;

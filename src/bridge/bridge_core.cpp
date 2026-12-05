@@ -666,6 +666,7 @@ static HTB_IRAM void publish() {
     w.baud_fc_accepted = c1.bn.last_accepted;
     w.pt_baud = g_pt_baud.load(std::memory_order_relaxed);
     w.safe_mode = c1.safe_mode ? 1 : 0;
+    w.ht_frozen = c1.ht.pitchFrozen() ? 1 : 0;
     w.sbus_fast = c1.sb_auto.fast() ? 1 : 0;
     w.sbus_locked = c1.sb_auto.locked() ? 1 : 0;
     w.sbus_baud_switches = c1.sb_auto.switches();

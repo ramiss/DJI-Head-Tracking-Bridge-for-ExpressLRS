@@ -174,6 +174,7 @@ size_t buildJson(char* buf, size_t cap) {
     d["fm_armed"] = (bool)s.fm_armed_hint;
     d["fm_fresh"] = s.fm_age_ms != 0xFFFFFFFFu;
 
+    d["ht_frozen"] = (bool)s.ht_frozen;
     JsonArray ax = d["axes"].to<JsonArray>();
     for (int i = 0; i < kNumAxes; i++) {
         JsonObject o = ax.add<JsonObject>();

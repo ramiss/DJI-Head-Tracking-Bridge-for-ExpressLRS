@@ -126,6 +126,8 @@ progress{width:100%}
           <div class="f"><label>SBUS hold (ms)</label><input type="number" min="0" max="5000" data-k="ht.sbus_hold_ms"></div>
         </div>
       </div>
+      <div class="f"><label>Pitch freeze</label><input type="checkbox" data-k="ht.pitch_freeze"></div>
+      <div class="dim" style="font-size:12px;margin:-4px 0 8px 150px">Near the pitch extremes the goggles flip yaw and roll to one side. With this on, yaw and roll keep their last values while pitch is beyond the pitch axis's <b>input min/max</b>, and follow again once pitch is back inside. Set pitch input min/max to just before where the flip starts (watch the pitch SBUS-in value). With the default limits (988–2012) it never triggers. Note: the pitch input range also sets how far you move your head for full pitch output.</div>
       <div class="row">
         <button class="b" id="recenter">Recenter</button>
         <button class="b" id="recClear">Clear recenter</button>
@@ -423,7 +425,7 @@ function render(){
   $("#sbT").innerHTML=row("speed (auto-detected)",`${sbf.baud===200000?"200000 (fast)":"100000 (normal)"} · ${sbf.locked?"confirmed":"searching…"}`)+row("frame rate",sbf.fps?`${sbf.fps} fps (every ${(1000/sbf.fps).toFixed(1)} ms)`:"—")+row("speed changes",sbf.baud_switches)+row("frames",sbf.frames)+row("frame-lost flags",sbf.lost_flags)+row("failsafe flags",sbf.failsafe_flags)+row("last frame age",sbf.age_ms<0?"never":sbf.age_ms+" ms")+row("resyncs",sbf.resyncs)+row("UART framing / parity / overrun",`${sbf.fe} / ${sbf.pe} / ${sbf.ovr}`);
   // HT cards
   st.axes.forEach((a,i)=>{const n=AX[i];const e=$("#st_"+n);if(!e)return;e.textContent=a.state+(a.blend&&a.blend<100?` (${a.blend}%)`:"");e.className="pill "+(stCls[a.state]||"");
-    $("#vals_"+n).textContent=`in ${a.in||"-"} → live ${a.live} → out ${a.out} µs${a.rc?` · rc ${a.rc}`:""}${a.hold?` · HELD at ${a.hold>0?"top":"bottom"} edge`:""}`;
+    $("#vals_"+n).textContent=`in ${a.in||"-"} → live ${a.live} → out ${a.out} µs${a.rc?` · rc ${a.rc}`:""}${a.hold?` · HELD at ${a.hold>0?"top":"bottom"} edge`:""}${st.ht_frozen&&i>0?" · FROZEN (pitch beyond limits)":""}`;
     $("#flip_"+n).textContent=`flips ${a.flips} · steps >300 µs ${a.steps} · largest step ${a.max_step} µs`+(a.trace&&a.trace.length?` · last: ${a.trace.join(" ")}`:"")+(a.hold?` · HELD ${a.hold>0?"top":"bottom"}`:"");
     const ac=get(cfg,"ht.axes."+n)||{};const src=ac.source_sbus_ch||(st.sources&&st.sources[i])||0;
     const sbusOk=st.sbus_st&&st.sbus_st.age_ms>=0&&st.sbus_st.age_ms<200&&a.in>0;

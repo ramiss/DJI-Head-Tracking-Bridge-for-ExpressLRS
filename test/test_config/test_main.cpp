@@ -44,6 +44,7 @@ static void test_defaults_valid_and_as_specified() {
     for (int i = 0; i < kNumAxes; i++) TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.4f, c.axis[i].gain);
     TEST_ASSERT_EQUAL(100, c.sbus_timeout_ms);
     TEST_ASSERT_EQUAL(500, c.sbus_hold_ms);
+    TEST_ASSERT_TRUE(c.pitch_freeze);
     TEST_ASSERT_EQUAL_STRING("htbridge", c.wifi.password);
     TEST_ASSERT_EQUAL(2000, c.wifi.on_delay_ms);
     TEST_ASSERT_FALSE(c.wifi.idle_off);  // must stay off by default (BOOT not reachable in the airframe)
@@ -60,6 +61,7 @@ static void test_json_roundtrip() {
     c.wifi.idle_off = true;
     c.wifi.idle_off_s = 600;
     c.wifi.stay_on_armed = true;
+    c.pitch_freeze = false;
     c.axis[AXIS_YAW].reverse = true;
     c.axis[AXIS_YAW].deadband = 0.05f;
     c.axis[AXIS_YAW].expo = 0.3f;

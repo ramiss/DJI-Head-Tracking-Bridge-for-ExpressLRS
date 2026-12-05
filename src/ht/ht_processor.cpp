@@ -45,9 +45,18 @@ HTB_IRAM void HtProcessor::onSbusFrame(const SbusFrame& f, uint32_t now_us) {
         latest_failsafe_ = true;  // do not use failsafe channel values
         return;
     }
+    latest_failsafe_ = false;
+    if (f.flags & sbus::FLAG_FRAME_LOST) {
+        // The sender repeats old values. Keep following them, but they do not
+        // count as fresh: a run longer than the SBUS timeout is SBUS lost
+        // (e.g. goggles off), so the axes hold, then park at centre.
+        if (!have_good_) return;
+        for (int i = 0; i < 16; i++) sbus_raw_[i] = f.ch[i];
+        sbus_new_ = true;
+        return;
+    }
     for (int i = 0; i < 16; i++) sbus_raw_[i] = f.ch[i];
     have_good_ = true;
-    latest_failsafe_ = false;
     timed_out_ = false;
     last_good_us_ = now_us;
     sbus_new_ = true;
@@ -104,6 +113,29 @@ HTB_IRAM void HtProcessor::update(uint32_t now_us) {
         hold_expired_ = true;  // stays parked until SBUS is good again
     bool sbus_parked = lost && hold_expired_;
 
+    // Pitch freeze: pitch beyond its input limits -> yaw and roll keep their
+    // last values (the goggles flip them near the pitch extremes).
+    {
+        const bool was = frozen_;
+        if (lost || !c.pitch_freeze) {
+            frozen_ = false;
+        } else if (sbus_new_) {
+            const AxisCfg& p = c.axis[AXIS_PITCH];
+            uint8_t ps = p.source_sbus_ch;
+            if (ps < 1 || ps > 16) ps = 1;
+            const float pu = crsf::rawToUs(sbus_raw_[ps - 1]);
+            if (!frozen_)
+                frozen_ = pu < (float)p.in_min || pu > (float)p.in_max;
+            else
+                frozen_ = !(pu >= (float)p.in_min + kFreezeHystUs && pu <= (float)p.in_max - kFreezeHystUs);
+        }
+        if (was && !frozen_) {
+            // Do not compare post-freeze values with pre-freeze ones.
+            ax_[AXIS_YAW].eh.clearHistory();
+            ax_[AXIS_ROLL].eh.clearHistory();
+        }
+    }
+
     // Edge hold: fed once per new SBUS frame; dropped while SBUS is lost.
     for (int i = 0; i < kNumAxes; i++) {
         AxisRt& r = ax_[i];
@@ -113,18 +145,19 @@ HTB_IRAM void HtProcessor::update(uint32_t now_us) {
             r.eh.reset();
             r.eh_src = src;
             r.hold = 0;
-        } else if (sbus_new_) {
+        } else if (sbus_new_ && !(frozen_ && i != AXIS_PITCH)) {
             int8_t h = r.eh.onFrame(crsf::rawToUs(sbus_raw_[src - 1]));
             r.hold = c.axis[i].edge_hold ? h : 0;
         }
     }
 
     if (have_good_) {
-        for (int i = 0; i < kNumAxes; i++) computeLive(i);
+        for (int i = 0; i < kNumAxes; i++)
+            if (!(frozen_ && i != AXIS_PITCH) || !ax_[i].live_valid) computeLive(i);
         sbus_new_ = false;
     }
 
-    if (recenter_pending_) {
+    if (recenter_pending_ && !frozen_) {  // while frozen, wait: yaw/roll are stale
         recenter_pending_ = false;
         if (have_good_ && !lost) {
             for (int i = 0; i < kNumAxes; i++) {

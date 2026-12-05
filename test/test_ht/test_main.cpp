@@ -303,11 +303,95 @@ static void test_sbus_failsafe_flag_is_lost_and_values_ignored() {
 }
 
 static void test_frame_lost_flag_alone_is_not_lost() {
+    // Occasional frame-lost flags between good frames: still live.
     reset();
-    SbusFrame f = sbusUs(1500, 1700, 1500, sbus::FLAG_FRAME_LOST);
-    run(400, &f);
+    SbusFrame g = sbusUs(1500, 1700, 1500);
+    SbusFrame l = sbusUs(1500, 1700, 1500, sbus::FLAG_FRAME_LOST);
+    run(400, &g);
+    for (int k = 0; k < 20; k++) {
+        run(30, &l);
+        run(10, &g);
+    }
     TEST_ASSERT_FALSE(ht.sbusLost());
     TEST_ASSERT_FLOAT_WITHIN(0.5f, 1700.0f, ht.outUs(AXIS_YAW));
+}
+
+static void test_sustained_frame_lost_parks_at_centre() {
+    // Goggles off: the O4 keeps sending old values flagged frame-lost.
+    reset();
+    SbusFrame g = sbusUs(1700, 1800, 1300);
+    SbusFrame l = sbusUs(1700, 1800, 1300, sbus::FLAG_FRAME_LOST);
+    run(400, &g);
+    run(cfg.sbus_timeout_ms + 20, &l);
+    TEST_ASSERT_TRUE(ht.sbusLost());
+    run(cfg.sbus_hold_ms + cfg.ramp_ms + 50, &l);
+    for (int i = 0; i < kNumAxes; i++) TEST_ASSERT_FLOAT_WITHIN(0.5f, 1500.0f, ht.outUs(i));
+    run(100, &g);  // goggles back
+    TEST_ASSERT_FALSE(ht.sbusLost());
+}
+
+static void test_frame_lost_before_any_good_frame_is_ignored() {
+    reset();
+    SbusFrame l = sbusUs(1700, 1800, 1300, sbus::FLAG_FRAME_LOST);
+    run(400, &l);
+    TEST_ASSERT_FALSE(ht.sbusEverGood());
+    TEST_ASSERT_TRUE(ht.sbusLost());
+}
+
+// ---- pitch freeze -----------------------------------------------------------
+static void frames3(float p, float y, float r, int n = 1) {
+    SbusFrame f = sbusUs(p, y, r);
+    for (int k = 0; k < n; k++) run(10, &f);
+}
+
+static void pitchFreezeSetup() {
+    reset();
+    cfg.ramp_ms = 20;
+    cfg.axis[AXIS_PITCH].in_min = 1200;
+    cfg.axis[AXIS_PITCH].in_max = 1800;
+    frames3(1500, 1500, 1500, 50);  // live
+}
+
+static void test_pitch_freeze_holds_yaw_roll_beyond_pitch_limits() {
+    pitchFreezeSetup();
+    frames3(1700, 1600, 1450, 5);
+    const float y = ht.outUs(AXIS_YAW), r = ht.outUs(AXIS_ROLL);
+    frames3(1850, 1600, 1450, 2);              // pitch beyond max
+    TEST_ASSERT_TRUE(ht.pitchFrozen());
+    frames3(1900, 1010, 1990, 10);             // goggles flip yaw/roll
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, y, ht.outUs(AXIS_YAW));
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, r, ht.outUs(AXIS_ROLL));
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, (float)cfg.axis[AXIS_PITCH].out_max, ht.outUs(AXIS_PITCH));  // pitch still follows (clamped)
+    TEST_ASSERT_EQUAL_INT8(0, ht.edgeHold(AXIS_YAW));  // the flip is not an edge flip
+    TEST_ASSERT_EQUAL_INT8(0, ht.edgeHold(AXIS_ROLL));
+    frames3(1795, 1620, 1440, 2);              // inside, but within the hysteresis
+    TEST_ASSERT_TRUE(ht.pitchFrozen());
+    frames3(1780, 1620, 1440, 2);              // back in range
+    TEST_ASSERT_FALSE(ht.pitchFrozen());
+    TEST_ASSERT_EQUAL_INT8(0, ht.edgeHold(AXIS_YAW));
+    TEST_ASSERT_FALSE(fabsf(ht.outUs(AXIS_YAW) - y) < 0.5f);  // follows again
+}
+
+static void test_pitch_freeze_low_side_and_disabled() {
+    pitchFreezeSetup();
+    frames3(1150, 1600, 1500, 2);
+    TEST_ASSERT_TRUE(ht.pitchFrozen());
+    cfg.pitch_freeze = false;
+    frames3(1150, 1700, 1500, 2);
+    TEST_ASSERT_FALSE(ht.pitchFrozen());
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 1700.0f, ht.outUs(AXIS_YAW));  // follows (unity gain, default yaw limits)
+}
+
+static void test_pitch_freeze_defers_recenter() {
+    pitchFreezeSetup();
+    frames3(1850, 1600, 1500, 2);
+    TEST_ASSERT_TRUE(ht.pitchFrozen());
+    ht.requestRecenter();
+    frames3(1900, 1010, 1990, 3);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, ht.recenterOffset(AXIS_YAW));  // not captured while frozen
+    frames3(1500, 1600, 1500, 2);
+    TEST_ASSERT_FALSE(ht.pitchFrozen());
+    TEST_ASSERT_TRUE(ht.recenterOffset(AXIS_YAW) > 0.1f);  // captured after release, from fresh values
 }
 
 static void test_patch_table_and_master_disable() {
@@ -524,6 +608,11 @@ int main(int, char**) {
     RUN_TEST(test_neutral_pipeline_is_bit_exact);
     RUN_TEST(test_sbus_failsafe_flag_is_lost_and_values_ignored);
     RUN_TEST(test_frame_lost_flag_alone_is_not_lost);
+    RUN_TEST(test_sustained_frame_lost_parks_at_centre);
+    RUN_TEST(test_frame_lost_before_any_good_frame_is_ignored);
+    RUN_TEST(test_pitch_freeze_holds_yaw_roll_beyond_pitch_limits);
+    RUN_TEST(test_pitch_freeze_low_side_and_disabled);
+    RUN_TEST(test_pitch_freeze_defers_recenter);
     RUN_TEST(test_patch_table_and_master_disable);
     RUN_TEST(test_no_target_not_patched);
     RUN_TEST(test_switch_threshold_and_invert);

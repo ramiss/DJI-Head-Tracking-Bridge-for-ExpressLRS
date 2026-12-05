@@ -66,6 +66,9 @@ struct Config {
     uint16_t ramp_ms;           // park blend time, full scale
     uint16_t sbus_timeout_ms;
     uint16_t sbus_hold_ms;
+    // Freeze yaw and roll while pitch is beyond its input min/max (the goggles'
+    // yaw/roll flip near the pitch extremes).
+    bool pitch_freeze;
     AxisCfg axis[kNumAxes];
 
     // Switches
