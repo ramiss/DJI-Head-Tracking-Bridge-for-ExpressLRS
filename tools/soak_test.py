@@ -5,10 +5,10 @@ The PC stands in for the ELRS receiver and the flight controller and checks
 every frame that comes out of HT-Bridge. Wiring and procedure: docs/SOAK_TEST.md
 
 Two-port mode (FTDI with two UARTs, recommended):
-    --rx-port COMa   fake receiver:  FTDI TX -> D7,  FTDI RX <- D6
-    --fc-port COMb   fake FC:        FTDI TX -> D9,  FTDI RX <- D8
+    --rx-port COMa   fake receiver:  FTDI TX -> D6,  FTDI RX <- D7
+    --fc-port COMb   fake FC:        FTDI TX -> D8,  FTDI RX <- D9
 Single-port mode (RC path only):
-    --rx-port COMa --loop            FTDI TX -> D7,  FTDI RX <- D8
+    --rx-port COMa --loop            FTDI TX -> D6,  FTDI RX <- D9
 
 What is checked:
   * RC frames carry a 22-bit sequence number in CH1/CH2 and deterministic values
@@ -495,7 +495,7 @@ def summary(st, elapsed, args, final):
         if c["tlm_missing"] or c["tlm_mismatch"]:
             fails.append("telemetry lost/changed (%d/%d)" % (c["tlm_missing"], c["tlm_mismatch"]))
         if c["tlm_recv"] == 0:
-            fails.append("no telemetry received (wiring D9/D6?)")
+            fails.append("no telemetry received (wiring D8/D7?)")
     if abs(c["rc_bytes_sent"] - c["rc_bytes_recv"]) > 64:
         fails.append("RX->FC byte count differs: sent %d, received %d" % (c["rc_bytes_sent"], c["rc_bytes_recv"]))
     print("\nRESULT: %s" % ("PASS" if not fails else "FAIL"))
@@ -506,9 +506,9 @@ def summary(st, elapsed, args, final):
 
 def main():
     ap = argparse.ArgumentParser(description="HT-Bridge soak test rig (see docs/SOAK_TEST.md)")
-    ap.add_argument("--rx-port", required=True, help="FTDI port acting as the receiver (TX->D7, RX<-D6 or D8 with --loop)")
-    ap.add_argument("--fc-port", help="FTDI port acting as the FC (TX->D9, RX<-D8)")
-    ap.add_argument("--loop", action="store_true", help="single port: TX->D7, RX<-D8 (RC path only)")
+    ap.add_argument("--rx-port", required=True, help="FTDI port acting as the receiver (TX->D6, RX<-D7 or D9 with --loop)")
+    ap.add_argument("--fc-port", help="FTDI port acting as the FC (TX->D8, RX<-D9)")
+    ap.add_argument("--loop", action="store_true", help="single port: TX->D6, RX<-D9 (RC path only)")
     ap.add_argument("--baud", type=int, default=420000, help="CRSF baud, must match HT-Bridge (default 420000)")
     ap.add_argument("--rate", type=float, default=500, help="RC frames per second (default 500)")
     ap.add_argument("--tlm-rate", type=float, default=50, help="telemetry frames per second (default 50)")

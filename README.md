@@ -38,17 +38,17 @@ channels of your choice. Everything else passes through untouched.
 
 | Signal | From → To | XIAO pin | GPIO |
 |---|---|---|---|
-| CRSF in (RC, link stats) | ELRS RX **TX** pad → HT-Bridge | **D7** | 44 |
-| CRSF out (telemetry) | HT-Bridge → ELRS RX **RX** pad | **D6** | 43 |
-| CRSF out (RC) | HT-Bridge → FC UART **RX** pad | **D8** | 7 |
-| CRSF in (telemetry) | FC UART **TX** pad → HT-Bridge | **D9** | 8 |
+| CRSF in (RC, link stats) | ELRS RX **TX** pad → HT-Bridge | **D6** | 43 |
+| CRSF out (telemetry) | HT-Bridge → ELRS RX **RX** pad | **D7** | 44 |
+| CRSF out (RC) | HT-Bridge → FC UART **RX** pad | **D9** | 8 |
+| CRSF in (telemetry) | FC UART **TX** pad → HT-Bridge | **D8** | 7 |
 | SBUS in (head tracking) | O4 **yellow S.Bus** wire → HT-Bridge | **D1** | 2 |
 | Power | FC 5 V BEC → XIAO **5V**, common **GND** | | |
 
 ```
                  +-------------------------+
- ELRS RX  TX ---->| D7          XIAO      D8 |----> RX  FC (serial RX UART)
-          RX <----| D6        ESP32-S3    D9 |<---- TX
+ ELRS RX  TX ---->| D6          XIAO      D9 |----> RX  FC (serial RX UART)
+          RX <----| D7        ESP32-S3    D8 |<---- TX
                  |                         |
  DJI O4 S.Bus --->| D1 (inverted in HW)     |
                  |                    5V GND|<---- FC 5 V BEC / GND
@@ -119,7 +119,7 @@ pio test -e native                  # host unit tests
 
 ## Flight controller settings (Betaflight)
 
-- Serial RX on the UART wired to D8/D9, provider **CRSF**, not inverted, not half-duplex.
+- Serial RX on the UART wired to D9/D8, provider **CRSF**, not inverted, not half-duplex.
 - **Disable CRSF baud negotiation:** `set crsf_use_negotiated_baud = OFF`.
   HT-Bridge v1 does not follow negotiated baud changes, and the UI warns if it sees them.
 - Map the HT target channels to your gimbal or camera servos (or modes) as usual.
@@ -215,8 +215,11 @@ selftest fault|stall|wdt|panic  (bench tests of the fail-silent path; refused wh
   (Save, OTA, PHY calibration on the first Wi-Fi start) briefly parks the
   bridge core, which causes a short RC gap. That is why all of these happen only
   while disarmed. Measure the gap on your bench (BENCH_TEST §8).
-- At power-up the ESP32-S3 ROM prints its boot banner on GPIO43 (D6), towards
-  the receiver's RX pad, for a few milliseconds before HT-Bridge takes over the pin.
+- At power-up and on every reset, the ESP32-S3 ROM prints its boot banner on
+  GPIO43 (D6, UART0 TX). D6 is wired to the receiver's **TX** pad, so for a few
+  hundred milliseconds both chips drive that wire until HT-Bridge makes D6 an
+  input. Fit a **1 kΩ series resistor** in the D6 ↔ receiver-TX wire (close to the
+  XIAO) to limit the current; it does not affect CRSF at 420k–921k.
 - A core-0 supervisor restarts the device, with the FC output silenced, if the bridge loop stalls for more than 50 ms.
   Any detected fault does the same. The bridge loop also feeds the chip's RTC hardware watchdog, so it is reset
   even if core 0 is dead. See [Fault handling](#fault-handling-fail-silent). The brownout detector is enabled.
@@ -228,7 +231,7 @@ every channel at zero would still be a *valid* frame, and the FC would obey it.
 Only silence makes Betaflight declare RX loss and run its failsafe. So on any
 fault, HT-Bridge:
 
-1. **Silences the FC output.** The FC TX pad (D8) is disconnected from the
+1. **Silences the FC output.** The FC TX pad (D9) is disconnected from the
    UART and driven idle-high, so nothing more can reach the FC, whatever the
    UART does.
 2. **Restarts.** The reason is kept in RTC memory. For restarts HT-Bridge

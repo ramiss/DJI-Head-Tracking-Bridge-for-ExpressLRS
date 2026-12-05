@@ -298,6 +298,14 @@ static void uartSetup(uart_port_t num, int tx, int rx, uint32_t baud, uart_parit
     c.rx_flow_ctrl_thresh = 0;
     c.source_clk = UART_SCLK_DEFAULT;
     uart_param_config(num, &c);
+    // uart_set_pin() only enables the input on an RX pin routed through the GPIO
+    // matrix. It leaves the pad's IO_MUX function and output as they were. GPIO43
+    // (D6) starts as UART0 TX (console), which would keep driving the receiver's
+    // TX wire. Make every RX pad a plain GPIO with its output off first.
+    if (rx >= 0) {
+        gpio_ll_func_sel(&GPIO, (uint32_t)rx, PIN_FUNC_GPIO);
+        gpio_ll_output_disable(&GPIO, (uint32_t)rx);
+    }
     uart_set_pin(num, tx, rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     uart_set_line_inverse(num, invert_rx ? UART_SIGNAL_RXD_INV : 0);
     uart_dev_t* hw = UART_LL_GET_HW(num);

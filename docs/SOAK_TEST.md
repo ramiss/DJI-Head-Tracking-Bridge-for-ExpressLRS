@@ -26,13 +26,13 @@ Disconnect the real receiver and FC from HT-Bridge first.
 
 | FTDI | → / ← | HT-Bridge |
 |---|---|---|
-| A TX | → | D7 (CRSF in from receiver) |
-| A RX | ← | D6 (telemetry out to receiver) |
-| B TX | → | D9 (telemetry in from FC) |
-| B RX | ← | D8 (RC out to FC) |
+| A TX | → | D6 (CRSF in from receiver) |
+| A RX | ← | D7 (telemetry out to receiver) |
+| B TX | → | D8 (telemetry in from FC) |
+| B RX | ← | D9 (RC out to FC) |
 | GND | — | GND (common ground, required) |
 
-**Single-port mode** (`--loop`): FTDI TX → D7, FTDI RX ← D8, GND — GND.
+**Single-port mode** (`--loop`): FTDI TX → D6, FTDI RX ← D9, GND — GND.
 
 SBUS (D1) can stay unconnected. The head-tracking channels then sit at their
 park value, which the rig allows. Connect the O4 if you want SBUS loaded too.
