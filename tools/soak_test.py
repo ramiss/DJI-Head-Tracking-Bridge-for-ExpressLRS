@@ -94,9 +94,14 @@ SEQ_MOD = 1 << 22
 class Pattern:
     """Deterministic frame contents, shared by generator and checker."""
 
-    def __init__(self, pinned, corrupt_every):
+    def __init__(self, pinned, corrupt_every, arm=None):
         self.pinned = pinned  # {channel index 0..15: raw value}
         self.corrupt_every = corrupt_every
+        # arm cycling: (channel index, disarmed raw, armed raw, frames per half period) or None
+        self.arm = arm
+
+    def armed_at(self, seq):
+        return self.arm is not None and (seq // self.arm[3]) % 2 == 1
 
     def rc_channels(self, seq):
         ch = [0] * 16
@@ -106,6 +111,8 @@ class Pattern:
             ch[i] = 172 + ((seq * (i * 7 + 3) + i * 131) % 1640)
         for i, v in self.pinned.items():
             ch[i] = v
+        if self.arm is not None:
+            ch[self.arm[0]] = self.arm[2] if self.armed_at(seq) else self.arm[1]
         return ch
 
     def corrupt(self, seq):
@@ -178,6 +185,7 @@ class Stats:
         self.max_bridge_extra_ms = 0.0
         self.lat = deque(maxlen=20000)
         self.bridge = {}
+        self.heap_first = self.heap_last = self.heap_lowest = None  # bridge free heap (bytes)
 
     def inc(self, k, n=1):
         with self.lock:
@@ -374,8 +382,15 @@ def bridge_poller(base, st, stop):
                 st.inc("bridge_faults")
                 st.event("bridge reports fault: %s" % f)
             last_fault = f
+            heap = sysd.get("heap")
             with st.lock:
+                if heap is not None:
+                    if st.heap_first is None:
+                        st.heap_first = heap
+                    st.heap_last = heap
+                    st.heap_lowest = heap if st.heap_lowest is None else min(st.heap_lowest, heap)
                 st.bridge = {
+                    "heap": heap, "heap_min_since_boot": sysd.get("heap_min"), "heap_largest_block": sysd.get("heap_blk"),
                     "uptime_s": up // 1000, "last_reset": sysd.get("last_reset"),
                     "max_stall_ms": sysd.get("max_stall_ms"), "safe_mode": sysd.get("safe_mode"),
                     "gap_max_ms": s.get("link", {}).get("gap_max_ms"),
@@ -429,6 +444,11 @@ def summary(st, elapsed, args, final):
         print("    (includes USB/FTDI latency; measure the bridge's own latency with a logic analyzer)")
     if b:
         print("  bridge status: %s" % json.dumps(b))
+    with st.lock:
+        hf, hl, hlo = st.heap_first, st.heap_last, st.heap_lowest
+    if hf is not None:
+        print("  %-32s first %d  last %d  lowest %d bytes (change %+d)" % ("bridge free heap", hf, hl, hlo, hl - hf))
+        print("    (a steady fall over hours would mean a leak; a few kB of movement is normal)")
     fails = []
     if c["CRITICAL_invalid_made_valid"]:
         fails.append("CRITICAL: corrupted frame arrived valid")
@@ -469,6 +489,9 @@ def main():
     ap.add_argument("--ht-channels", default="", help="CRSF channels HT-Bridge may change, e.g. 6,7,8")
     ap.add_argument("--arm-ch", type=int, default=5, help="arm channel, held disarmed (default 5)")
     ap.add_argument("--armed", action="store_true", help="hold the arm channel ARMED instead (Wi-Fi turns off)")
+    ap.add_argument("--arm-cycle", type=float, default=0,
+                    help="toggle the arm channel every N seconds (Wi-Fi goes off/on each cycle; "
+                         "set N above the Wi-Fi on-delay so it really comes back on), 0 = off")
     ap.add_argument("--bridge", nargs="?", const="http://192.168.4.1", default=None,
                     help="poll HT-Bridge status over its Wi-Fi (default URL http://192.168.4.1); "
                          "also reads HT target and switch channels from its config")
@@ -476,9 +499,12 @@ def main():
     args = ap.parse_args()
     if not args.loop and not args.fc_port:
         ap.error("give --fc-port (two-port mode) or --loop (single port)")
+    if args.arm_cycle and args.armed:
+        ap.error("--arm-cycle and --armed are exclusive")
 
     allowed = {int(x) for x in args.ht_channels.split(",") if x.strip()}
     pinned_ch = {args.arm_ch: 1800 if args.armed else 1000}
+    arm_us = (1000, 1800)  # (disarmed, armed)
     if args.bridge:
         try:
             cfg = http_json(args.bridge + "/api/config")["config"]
@@ -494,6 +520,7 @@ def main():
                         active = sw["threshold"] - 300 if sw["invert"] else sw["threshold"] + 300
                         pinned_ch.pop(args.arm_ch, None)
                         pinned_ch[sw["ch"]] = active if args.armed else inactive
+                        arm_us = (inactive, active)
                     else:
                         pinned_ch[sw["ch"]] = inactive
             print("bridge config: HT may change CH%s; pinned switch channels %s" % (sorted(allowed), pinned_ch))
@@ -502,7 +529,14 @@ def main():
     if allowed & {1, 2}:
         sys.exit("CH1/CH2 carry the sequence number; HT targets must not be CH1/CH2 for this test")
     pinned = {ch - 1: us_to_raw(us) for ch, us in pinned_ch.items() if 1 <= ch <= 16}
-    pat = Pattern(pinned, args.corrupt_every)
+    arm = None
+    if args.arm_cycle:
+        if not 1 <= args.arm_ch <= 16 or args.arm_ch in (1, 2):
+            sys.exit("--arm-cycle needs an arm channel in CH3..CH16")
+        pinned.pop(args.arm_ch - 1, None)
+        arm = (args.arm_ch - 1, us_to_raw(arm_us[0]), us_to_raw(arm_us[1]), max(1, int(args.arm_cycle * args.rate)))
+        print("arm cycling on CH%d: %.0f s disarmed / %.0f s armed" % (args.arm_ch, args.arm_cycle, args.arm_cycle))
+    pat = Pattern(pinned, args.corrupt_every, arm)
 
     def open_port(name):
         s = serial.Serial(name, args.baud, timeout=0.05, write_timeout=2)

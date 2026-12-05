@@ -105,6 +105,10 @@ class HtProcessor {
     bool sbus_lost_ = true;
     uint32_t lost_since_us_ = 0;
     bool lost_since_valid_ = false;
+    // Latched so the 32-bit microsecond clock wrapping (every ~71.6 min) can
+    // never make a long-lost SBUS look fresh again.
+    bool timed_out_ = false;
+    bool hold_expired_ = false;
 
     bool disable_active_ = false;
     EdgeDetector recenter_edge_;

@@ -192,6 +192,8 @@ size_t buildJson(char* buf, size_t cap) {
     sys["fw"] = HTB_FW_VERSION;
     sys["boot_to_bridge_us"] = s.boot_to_bridge_us;
     sys["heap"] = ESP.getFreeHeap();
+    sys["heap_min"] = ESP.getMinFreeHeap();   // lowest since boot
+    sys["heap_blk"] = ESP.getMaxAllocHeap();  // largest contiguous block
     sys["dirty"] = cfgmgr::dirty();
     sys["loops_per_s"] = (long)r.loops;
     sys["max_stall_ms"] = supervisor::maxObservedStallMs();

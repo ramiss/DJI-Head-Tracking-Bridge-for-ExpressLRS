@@ -48,6 +48,7 @@ HTB_IRAM void HtProcessor::onSbusFrame(const SbusFrame& f, uint32_t now_us) {
     for (int i = 0; i < 16; i++) sbus_raw_[i] = f.ch[i];
     have_good_ = true;
     latest_failsafe_ = false;
+    timed_out_ = false;
     last_good_us_ = now_us;
     sbus_new_ = true;
 }
@@ -87,14 +88,20 @@ HTB_IRAM void HtProcessor::update(uint32_t now_us) {
     last_update_us_ = now_us;
 
     // --- SBUS loss: timeout or failsafe -> hold -> park ---
-    bool lost = !have_good_ || latest_failsafe_ ||
-                (now_us - last_good_us_) > (uint32_t)c.sbus_timeout_ms * 1000u;
+    if (have_good_ && !timed_out_ && (now_us - last_good_us_) > (uint32_t)c.sbus_timeout_ms * 1000u)
+        timed_out_ = true;  // cleared only by the next good frame
+    bool lost = !have_good_ || latest_failsafe_ || timed_out_;
     if (lost && (!sbus_lost_ || !lost_since_valid_)) {
         lost_since_us_ = now_us;
         lost_since_valid_ = true;
+        hold_expired_ = false;
     }
     sbus_lost_ = lost;
-    bool sbus_parked = lost && (now_us - lost_since_us_) >= (uint32_t)c.sbus_hold_ms * 1000u;
+    if (!lost)
+        hold_expired_ = false;
+    else if (!hold_expired_ && (now_us - lost_since_us_) >= (uint32_t)c.sbus_hold_ms * 1000u)
+        hold_expired_ = true;  // stays parked until SBUS is good again
+    bool sbus_parked = lost && hold_expired_;
 
     if (have_good_) {
         for (int i = 0; i < kNumAxes; i++) computeLive(i);

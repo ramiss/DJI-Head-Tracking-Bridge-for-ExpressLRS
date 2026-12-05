@@ -48,6 +48,10 @@ static bool commit(const Config& c, ValidationResult& errs) {
         errs = v;
         return false;
     }
+    if (!runtimeGuardsOk(c)) {  // core 1 would fault and restart on it: never publish
+        errs.add("", "config rejected by the bridge's runtime guards");
+        return false;
+    }
     if (!bridge::publishConfig(c)) {
         errs.add("", "bridge did not accept the new config (busy), try again");
         return false;

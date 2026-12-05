@@ -30,8 +30,14 @@ volatile Reason s_reboot_reason = Reason::UserReboot;
 bool s_listening = false;
 
 constexpr size_t kMaxBody = 16 * 1024;
+// A failed allocation aborts (restart = RC blackout). The status JSON needs a
+// few contiguous kB per build and per queued WS message: below this much
+// contiguous heap, skip optional work rather than risk it.
+constexpr size_t kMinFreeBlock = 24 * 1024;
+
+bool heapLow() { return ESP.getMaxAllocHeap() < kMinFreeBlock; }
 constexpr uint32_t kWsPeriodMs = 50;  // 20 Hz
-char s_status_buf[6144];
+char s_status_buf[8192];  // generous: if the status JSON ever stopped fitting, the Live tab would go blank
 
 // OTA state
 bool s_ota_ok = false;
@@ -247,6 +253,7 @@ void begin() {
     s_server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest* req) {
         // Own buffer: this runs in the AsyncTCP task, the WS push in the system task.
         constexpr size_t kCap = sizeof(s_status_buf);
+        if (heapLow()) return req->send(503, "application/json", "{\"ok\":false,\"error\":\"low memory\"}");
         char* buf = (char*)malloc(kCap);
         if (!buf) return sendErr(req, 503, "out of memory");
         size_t n = status::buildJson(buf, kCap);
@@ -308,7 +315,7 @@ void loop() {
     }
     if (now - last_push >= kWsPeriodMs) {
         last_push = now;
-        if (s_ws.count() > 0) {
+        if (s_ws.count() > 0 && !heapLow()) {
             size_t n = status::buildJson(s_status_buf, sizeof(s_status_buf));
             if (n) s_ws.textAll(s_status_buf, n);
         }

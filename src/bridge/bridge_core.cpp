@@ -133,7 +133,7 @@ struct Core1 {
     uint64_t worst_sum = 0;
 
     uint16_t rc_in[16] = {0};
-    uint32_t last_sbus_frame_us = 0;
+    uint32_t last_sbus_frame_ms = 0;  // ms clock: the us clock wraps every ~71.6 min
     bool sbus_any = false;
 
     // periodic
@@ -155,6 +155,7 @@ struct Core1 {
 
     // RC frame gap statistics (towards the FC)
     uint32_t last_rc_out_us = 0;
+    uint32_t last_rc_out_ms = 0;  // to saturate gaps longer than the us clock's wrap
     bool have_rc_out = false;
 
     LiveSnapshot work;
@@ -385,12 +386,14 @@ static HTB_IRAM void rxToFc() {
         countFrame(c1.work.rx2fc, f.frame(), r.crc_ok);
         if (r.is_rc) {
             if (c1.have_rc_out) {
-                const uint32_t gap = c1.now_us - c1.last_rc_out_us;
+                const uint32_t gap = (c1.now_ms - c1.last_rc_out_ms) >= 4000000u ? 0xFFFFFFFFu
+                                                                                 : c1.now_us - c1.last_rc_out_us;
                 if (gap > c1.work.rc_gap_max_us) c1.work.rc_gap_max_us = gap;
                 if (gap > 50000) c1.work.rc_gaps_over_50ms++;
                 if (gap > 100000) c1.work.rc_gaps_over_100ms++;
             }
             c1.last_rc_out_us = c1.now_us;
+            c1.last_rc_out_ms = c1.now_ms;
             c1.have_rc_out = true;
             // Added latency: input last (CRC) byte read -> corresponding output byte written.
             uint32_t lat = t_w - t_read;
@@ -472,7 +475,7 @@ static HTB_IRAM void sbusIn() {
         if (f.flags & sbus::FLAG_FRAME_LOST) c1.work.sbus_frame_lost_flags++;
         if (f.flags & sbus::FLAG_FAILSAFE) c1.work.sbus_failsafe_flags++;
         c1.work.sbus_flags = f.flags;
-        c1.last_sbus_frame_us = c1.now_us;
+        c1.last_sbus_frame_ms = c1.now_ms;
         c1.sbus_any = true;
         c1.ht.onSbusFrame(f, c1.now_us);
         htRefresh();
@@ -571,7 +574,7 @@ static HTB_IRAM void publish() {
     w.rc_last_age_ms = c1.arm.everLinked() ? c1.now_ms - c1.arm.lastRcMs() : 0xFFFFFFFFu;
     w.sbus_frames = c1.sbus.frames;
     w.sbus_resyncs = c1.sbus.resyncs + c1.sbus.gap_discards;
-    w.sbus_last_age_ms = c1.sbus_any ? (c1.now_us - c1.last_sbus_frame_us) / 1000u : 0xFFFFFFFFu;
+    w.sbus_last_age_ms = c1.sbus_any ? c1.now_ms - c1.last_sbus_frame_ms : 0xFFFFFFFFu;
     w.link_up = c1.arm.linkUp();
     w.armed = c1.arm.armed();
     w.armed_switch = c1.arm.armedSwitch();

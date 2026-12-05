@@ -117,6 +117,14 @@ void setup() {
 
     Config cfg;
     store::LoadResult how = store::load(cfg);
+    // Core 1 faults (and the chip restarts) on a config that fails its runtime
+    // guards, safe mode included. A stored config like that would therefore
+    // restart the bridge forever: run on defaults instead. (Validated configs
+    // always pass the guards; this only covers a future mismatch.)
+    if (!runtimeGuardsOk(cfg)) {
+        cfg = defaultConfig();
+        how = store::LoadResult::CorruptUsedDefaults;
+    }
     cfgmgr::begin(cfg, how);
     DIAG("config loaded (%d)", (int)how);
 

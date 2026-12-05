@@ -70,6 +70,11 @@ Useful options:
   Without it, pass `--ht-channels 6,7,8` yourself.
 - `--armed`: holds the arm channel armed. Wi-Fi turns off, so `--bridge` polling stops.
   This soaks the armed state with Wi-Fi off.
+- `--arm-cycle 30`: toggles the arm channel every 30 s (30 s disarmed, 30 s armed). Each cycle
+  turns HT-Bridge's Wi-Fi off and back on. That is the busiest moment for the Wi-Fi/web side
+  (core 0), and it happens exactly when you arm. Use a period longer than the Wi-Fi on-delay
+  (Wi-Fi tab) so the AP really comes back. With `--bridge`, polling works in the disarmed halves
+  if Windows rejoins the AP by itself.
 - `--corrupt-every 1000`, `--junk-every 97`, `--param-every 50`: stress mix (0 = off).
 
 A status line prints every 10 s. Any problem prints immediately with a
@@ -90,6 +95,7 @@ timestamp. Ctrl+C (or the end of `--duration`) prints a summary and a
 | No silence | time between RC frames out of the bridge | no gap > 100 ms |
 | Bridge-added gaps | gap out minus the gap the PC actually sent, which cancels PC/USB hiccups | ideally 0 over 20 ms |
 | No restarts / faults | `/api/status` uptime and fault (with `--bridge`) | 0 |
+| No memory leak | bridge free heap at the first poll, the last poll and the lowest (with `--bridge`) | no steady fall over hours |
 
 The rig was checked against a simulated bridge. A healthy run passes. A dropped
 chunk, a flipped bit and a 300 ms stall are each caught and reported.
@@ -104,6 +110,7 @@ the bridge's real added latency with a logic analyzer (BENCH_TEST §2).
    Saves briefly stall the bridge, and the rig shows how long. Note the max gap: ______ ms.
 4. **8 hours overnight**, untouched, `--duration 480`. Expect PASS with 0 lost frames and 0 restarts.
 5. **1 hour `--armed`** (Wi-Fi off).
+5a. **1 hour `--arm-cycle 30`** with the Live tab open on your phone: 60 Wi-Fi off/on cycles with a client connected. Expect PASS, 0 restarts.
 6. Repeat 1 at 921600 / 1870000 baud if you use them. Check the FTDI supports the rate.
 
 The bridge's own counters agree with the rig. The Live tab now shows **RC to FC:

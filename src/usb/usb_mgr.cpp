@@ -225,6 +225,11 @@ void begin() {
 #if !HTB_DIAG
     Serial.onEvent(ARDUINO_USB_CDC_LINE_CODING_EVENT, onCdcEvent);
     USB.onEvent(ARDUINO_USB_STOPPED_EVENT, onUsbEvent);
+    // Arduino creates the TinyUSB device task unpinned at configMAX_PRIORITIES-1,
+    // the bridge's own priority. An equal-priority unpinned task may be
+    // time-sliced onto core 1 and pause the RC loop whenever USB is busy. One
+    // level lower, it can never run on core 1 while the bridge does.
+    if (TaskHandle_t h = xTaskGetHandle("usbd")) vTaskPrioritySet(h, configMAX_PRIORITIES - 2);
 #endif
     xTaskCreatePinnedToCore(task, "usb", 6144, nullptr, 10, nullptr, 0);
 }

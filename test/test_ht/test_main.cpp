@@ -240,6 +240,37 @@ static void test_sbus_timeout_hold_then_park() {
     TEST_ASSERT_FLOAT_WITHIN(0.5f, 1800.0f, ht.outUs(AXIS_YAW));
 }
 
+// The us clock wraps every 2^32 us (~71.6 min). SBUS lost for longer than that
+// must stay lost and parked: no brief return to the stale live value.
+static void test_sbus_lost_survives_clock_wrap() {
+    reset();
+    cfg.sbus_timeout_ms = 100;
+    cfg.sbus_hold_ms = 500;
+    cfg.ramp_ms = 300;
+    SbusFrame f = sbusUs(1500, 1800, 1500);
+    run(400, &f);
+    const uint32_t last_frame = now_us;
+    run(2000);  // lost, held, parked
+    TEST_ASSERT_TRUE(ht.sbusLost());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1500.0f, ht.outUs(AXIS_YAW));
+    // Jump in 1 s steps to just before the clock is back at last_frame...
+    while ((uint32_t)(last_frame - now_us) > 3000000u) {
+        now_us += 1000000;
+        ht.update(now_us);
+    }
+    // ...then walk through the window where (now - last_good) looks small.
+    for (int i = 0; i < 4000; i++) {
+        now_us += 1000;
+        ht.update(now_us);
+        TEST_ASSERT_TRUE(ht.sbusLost());
+        TEST_ASSERT_FLOAT_WITHIN(0.5f, 1500.0f, ht.outUs(AXIS_YAW));
+    }
+    // A good frame still recovers normally.
+    run(400, &f);
+    TEST_ASSERT_FALSE(ht.sbusLost());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1800.0f, ht.outUs(AXIS_YAW));
+}
+
 static void test_sbus_failsafe_flag_is_lost_and_values_ignored() {
     reset();
     SbusFrame f = sbusUs(1500, 1700, 1500);
@@ -364,6 +395,7 @@ int main(int, char**) {
     RUN_TEST(test_recenter_switch_edge);
     RUN_TEST(test_disable_switch_parks_with_offset);
     RUN_TEST(test_sbus_timeout_hold_then_park);
+    RUN_TEST(test_sbus_lost_survives_clock_wrap);
     RUN_TEST(test_sbus_failsafe_flag_is_lost_and_values_ignored);
     RUN_TEST(test_frame_lost_flag_alone_is_not_lost);
     RUN_TEST(test_patch_table_and_master_disable);
