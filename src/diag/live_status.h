@@ -41,6 +41,13 @@ struct AxisLive {
     uint8_t state;     // AxisState
     uint8_t blend_pct; // 0 = live, 100 = parked
     float n_rc;        // recenter offset
+    // Edge hold / flip diagnostics (see ht/edge_hold.h)
+    int8_t hold;          // +1 held at top edge, -1 at bottom, 0 not held
+    uint8_t trace_n;      // valid entries in trace
+    uint16_t flips;       // flips detected since boot
+    uint16_t big_steps;   // frame-to-frame steps > 300 us since boot
+    uint16_t max_step_us; // largest frame-to-frame step since boot
+    uint16_t trace[8];    // SBUS us: 3 frames before the latest big step, the step, 4 after
 };
 
 struct LatencyStats {

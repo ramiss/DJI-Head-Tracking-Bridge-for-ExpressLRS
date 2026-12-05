@@ -40,6 +40,7 @@ struct AxisCfg {
     float gain;              // 0.1..3
     uint16_t out_min, out_center, out_max;  // us
     int16_t park_offset;     // us, added to out_center for the park position
+    bool edge_hold;          // hold at the edge when the O4 value flips to the other end
 };
 
 struct WifiCfg {

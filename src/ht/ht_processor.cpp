@@ -70,6 +70,7 @@ HTB_IRAM void HtProcessor::computeLive(int i) {
     if (src < 1 || src > 16) src = 1;
     float in_us = crsf::rawToUs(sbus_raw_[src - 1]);
     float n = normalize(in_us, a.in_min, a.in_center, a.in_max);
+    if (r.hold) n = r.hold > 0 ? 1.0f : -1.0f;  // O4 flipped past an edge: stay at that edge
     if (a.reverse) n = -n;
     r.n_rev = n;
     n = clampf(n - r.n_rc, -1.0f, 1.0f);
@@ -102,6 +103,21 @@ HTB_IRAM void HtProcessor::update(uint32_t now_us) {
     else if (!hold_expired_ && (now_us - lost_since_us_) >= (uint32_t)c.sbus_hold_ms * 1000u)
         hold_expired_ = true;  // stays parked until SBUS is good again
     bool sbus_parked = lost && hold_expired_;
+
+    // Edge hold: fed once per new SBUS frame; dropped while SBUS is lost.
+    for (int i = 0; i < kNumAxes; i++) {
+        AxisRt& r = ax_[i];
+        uint8_t src = c.axis[i].source_sbus_ch;
+        if (src < 1 || src > 16) src = 1;
+        if (lost || src != r.eh_src) {
+            r.eh.reset();
+            r.eh_src = src;
+            r.hold = 0;
+        } else if (sbus_new_) {
+            int8_t h = r.eh.onFrame(crsf::rawToUs(sbus_raw_[src - 1]));
+            r.hold = c.axis[i].edge_hold ? h : 0;
+        }
+    }
 
     if (have_good_) {
         for (int i = 0; i < kNumAxes; i++) computeLive(i);
@@ -174,6 +190,13 @@ HTB_IRAM void HtProcessor::axisLive(int i, AxisLive& o) const {
     o.state = r.state;
     o.blend_pct = (uint8_t)(r.blend * 100.0f + 0.5f);
     o.n_rc = r.n_rc;
+    const EdgeHold::Diag& d = r.eh.diag();
+    o.hold = r.hold;
+    o.flips = d.flips;
+    o.big_steps = d.big_steps;
+    o.max_step_us = d.max_step_us;
+    o.trace_n = d.trace_n;
+    for (int k = 0; k < 8; k++) o.trace[k] = d.trace[k];
 }
 
 }  // namespace htb

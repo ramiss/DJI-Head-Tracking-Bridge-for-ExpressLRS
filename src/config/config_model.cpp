@@ -40,6 +40,7 @@ static AxisCfg defaultAxis(uint8_t src) {
     a.in_center = 1500;
     a.in_max = 2012;
     a.reverse = false;
+    a.edge_hold = true;  // the O4 flips yaw/roll at the range ends; harmless on pitch
     a.deadband = 0.0f;
     a.expo = 0.0f;
     a.gain = 1.0f;
@@ -250,6 +251,7 @@ void toJson(const Config& c, JsonObject o) {
         j["in_center"] = a.in_center;
         j["in_max"] = a.in_max;
         j["reverse"] = a.reverse;
+        j["edge_hold"] = a.edge_hold;
         j["deadband"] = r3(a.deadband);
         j["expo"] = r3(a.expo);
         j["gain"] = r3(a.gain);
@@ -415,6 +417,7 @@ void mergeJson(JsonVariantConst in, Config& c, ValidationResult& errs) {
                 m.integer(a, p, "in_center", x.in_center, 0, 65535);
                 m.integer(a, p, "in_max", x.in_max, 0, 65535);
                 m.boolean(a, p, "reverse", x.reverse);
+                m.boolean(a, p, "edge_hold", x.edge_hold);
                 m.real(a, p, "deadband", x.deadband);
                 m.real(a, p, "expo", x.expo);
                 m.real(a, p, "gain", x.gain);

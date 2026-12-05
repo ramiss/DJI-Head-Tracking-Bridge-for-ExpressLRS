@@ -1,5 +1,6 @@
 // Head-tracking pipeline, switches and arm-state tests.
 #include <math.h>
+#include <initializer_list>
 #include <unity.h>
 
 #include "ht/arm_state.h"
@@ -399,6 +400,112 @@ static void test_arm_tracker() {
     TEST_ASSERT_FALSE(a.armed());
 }
 
+// ---- edge hold (O4 flip) ----------------------------------------------------
+#include "ht/edge_hold.h"
+
+static int8_t feed(EdgeHold& e, std::initializer_list<float> v) {
+    int8_t h = 0;
+    for (float x : v) h = e.onFrame(x);
+    return h;
+}
+
+static void test_edge_hold_smooth_sweep_never_holds() {
+    EdgeHold e;
+    for (int us = 1000; us <= 2000; us += 25) TEST_ASSERT_EQUAL_INT8(0, e.onFrame((float)us));
+    for (int us = 2000; us >= 1000; us -= 40) TEST_ASSERT_EQUAL_INT8(0, e.onFrame((float)us));
+    TEST_ASSERT_EQUAL_UINT16(0, e.diag().flips);
+}
+
+static void test_edge_hold_flip_over_top_holds_until_flip_back() {
+    EdgeHold e;
+    TEST_ASSERT_EQUAL_INT8(0, feed(e, {1900, 1950, 1990}));
+    TEST_ASSERT_EQUAL_INT8(1, e.onFrame(1010));            // flipped to the bottom
+    TEST_ASSERT_EQUAL_INT8(1, feed(e, {1030, 1080, 1120, 1060, 1015}));  // still past the top
+    TEST_ASSERT_EQUAL_INT8(0, e.onFrame(1992));            // came back over the top
+    TEST_ASSERT_EQUAL_INT8(0, feed(e, {1950, 1800, 1600}));
+    TEST_ASSERT_EQUAL_UINT16(2, e.diag().flips);
+}
+
+static void test_edge_hold_flip_under_bottom() {
+    EdgeHold e;
+    feed(e, {1100, 1050, 1005});
+    TEST_ASSERT_EQUAL_INT8(-1, e.onFrame(1995));
+    TEST_ASSERT_EQUAL_INT8(-1, e.onFrame(1950));
+    TEST_ASSERT_EQUAL_INT8(0, e.onFrame(1008));
+}
+
+static void test_edge_hold_flip_spread_over_frames() {
+    EdgeHold e;
+    feed(e, {1950, 1995});
+    TEST_ASSERT_EQUAL_INT8(1, feed(e, {1500, 1005}));  // one in-between frame
+}
+
+static void test_edge_hold_released_near_centre() {
+    EdgeHold e;
+    feed(e, {1990});
+    TEST_ASSERT_EQUAL_INT8(1, e.onFrame(1010));
+    TEST_ASSERT_EQUAL_INT8(1, feed(e, {1100, 1200, 1300, 1390}));
+    TEST_ASSERT_EQUAL_INT8(0, e.onFrame(1450));  // never stuck at the edge
+}
+
+static void test_edge_hold_reset_drops_hold() {
+    EdgeHold e;
+    feed(e, {1990, 1010});
+    TEST_ASSERT_EQUAL_INT8(1, e.state());
+    e.reset();
+    TEST_ASSERT_EQUAL_INT8(0, e.state());
+    TEST_ASSERT_EQUAL_INT8(0, e.onFrame(1010));
+}
+
+static void test_edge_hold_diag_trace() {
+    EdgeHold e;
+    feed(e, {1900, 1940, 1970, 1990, 1010, 1020, 1030, 1040, 1050});
+    const EdgeHold::Diag& d = e.diag();
+    TEST_ASSERT_EQUAL_UINT8(8, d.trace_n);
+    const uint16_t want[8] = {1940, 1970, 1990, 1010, 1020, 1030, 1040, 1050};
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(want, d.trace, 8);
+    TEST_ASSERT_EQUAL_UINT16(1, d.big_steps);
+    TEST_ASSERT_EQUAL_UINT16(980, d.max_step_us);
+}
+
+static void yawFrames(std::initializer_list<float> v) {
+    for (float y : v) {
+        SbusFrame f = sbusUs(1500, y, 1500);
+        run(10, &f);
+    }
+}
+
+static void test_processor_edge_hold_keeps_yaw_at_edge() {
+    reset();
+    cfg.ramp_ms = 0;
+    yawFrames({1500, 1800, 1950, 2012});
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, (float)cfg.axis[AXIS_YAW].out_max, ht.outUs(AXIS_YAW));
+    yawFrames({990, 1050, 1100});
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, (float)cfg.axis[AXIS_YAW].out_max, ht.outUs(AXIS_YAW));  // held, no flip
+    TEST_ASSERT_EQUAL_INT8(1, ht.edgeHold(AXIS_YAW));
+    yawFrames({2000, 1900});
+    TEST_ASSERT_EQUAL_INT8(0, ht.edgeHold(AXIS_YAW));
+    TEST_ASSERT_FLOAT_WITHIN(5.0f, 1900.0f, ht.outUs(AXIS_YAW));  // follows again (default limits)
+}
+
+static void test_processor_edge_hold_off_follows_flip() {
+    reset();
+    cfg.ramp_ms = 0;
+    cfg.axis[AXIS_YAW].edge_hold = false;
+    yawFrames({1500, 1800, 1950, 2012, 988});
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, (float)cfg.axis[AXIS_YAW].out_min, ht.outUs(AXIS_YAW));
+    TEST_ASSERT_EQUAL_INT8(0, ht.edgeHold(AXIS_YAW));
+}
+
+static void test_processor_edge_hold_dropped_on_sbus_loss() {
+    reset();
+    cfg.ramp_ms = 0;
+    yawFrames({1950, 2000, 1000});
+    TEST_ASSERT_EQUAL_INT8(1, ht.edgeHold(AXIS_YAW));
+    run(cfg.sbus_timeout_ms + 20);  // no frames: lost
+    TEST_ASSERT_EQUAL_INT8(0, ht.edgeHold(AXIS_YAW));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_normalize_asymmetric);
@@ -422,5 +529,15 @@ int main(int, char**) {
     RUN_TEST(test_edge_detector);
     RUN_TEST(test_flight_mode_hint);
     RUN_TEST(test_arm_tracker);
+    RUN_TEST(test_edge_hold_smooth_sweep_never_holds);
+    RUN_TEST(test_edge_hold_flip_over_top_holds_until_flip_back);
+    RUN_TEST(test_edge_hold_flip_under_bottom);
+    RUN_TEST(test_edge_hold_flip_spread_over_frames);
+    RUN_TEST(test_edge_hold_released_near_centre);
+    RUN_TEST(test_edge_hold_reset_drops_hold);
+    RUN_TEST(test_edge_hold_diag_trace);
+    RUN_TEST(test_processor_edge_hold_keeps_yaw_at_edge);
+    RUN_TEST(test_processor_edge_hold_off_follows_flip);
+    RUN_TEST(test_processor_edge_hold_dropped_on_sbus_loss);
     return UNITY_END();
 }

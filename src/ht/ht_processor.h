@@ -11,6 +11,7 @@
 
 #include "config/config_model.h"
 #include "diag/live_status.h"
+#include "ht/edge_hold.h"
 #include "htb_attr.h"
 #include "proto/crsf.h"
 #include "proto/sbus.h"
@@ -79,6 +80,7 @@ class HtProcessor {
     float liveUs(int i) const { return ax_[i].live_us; }
     float blend(int i) const { return ax_[i].blend; }
     float recenterOffset(int i) const { return ax_[i].n_rc; }
+    int8_t edgeHold(int i) const { return ax_[i].hold; }
 
    private:
     struct AxisRt {
@@ -89,6 +91,9 @@ class HtProcessor {
         float blend = 1.0f;    // 0 = live, 1 = parked; start parked (no step at boot)
         bool live_valid = false;
         uint8_t state = AXIS_STATE_SBUS_LOST;
+        EdgeHold eh;
+        int8_t hold = 0;   // applied hold (0 if edge hold is off for this axis)
+        uint8_t eh_src = 0;
     };
 
     void computeLive(int i);

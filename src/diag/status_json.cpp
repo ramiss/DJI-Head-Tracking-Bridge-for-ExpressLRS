@@ -81,9 +81,29 @@ void tickTemperature() {
     if (s_tsens && temperature_sensor_get_celsius(s_tsens, &t) == ESP_OK) s_temp_c = t;
 }
 
+// USB log of large SBUS steps per axis (flip diagnostics, see ht/edge_hold.h).
+static void logBigSteps(const LiveSnapshot& s) {
+    static uint16_t logged[kNumAxes] = {0};
+    static bool init = false;
+    for (int i = 0; i < kNumAxes; i++) {
+        const AxisLive& a = s.axis[i];
+        if (!init) {
+            logged[i] = a.big_steps;
+            continue;
+        }
+        if (a.big_steps == logged[i] || a.trace_n < 8) continue;  // wait for the frames after it
+        logged[i] = a.big_steps;
+        usb::log("ht: %s step (flips %u, steps %u, hold %d): %u %u %u [%u] %u %u %u %u", kAxisNames[i], a.flips,
+                 a.big_steps, a.hold, a.trace[0], a.trace[1], a.trace[2], a.trace[3], a.trace[4], a.trace[5],
+                 a.trace[6], a.trace[7]);
+    }
+    init = true;
+}
+
 void tickRates() {
     LiveSnapshot s;
     if (!bridge::readSnapshot(s)) return;
+    logBigSteps(s);
     uint32_t now = millis();
     if (s_have_prev && now != s_prev_ms) {
         float dt = (now - s_prev_ms) / 1000.0f;
@@ -163,6 +183,12 @@ size_t buildJson(char* buf, size_t cap) {
         o["in"] = s.axis[i].in_us;
         o["blend"] = s.axis[i].blend_pct;
         o["rc"] = roundf(s.axis[i].n_rc * 1000.0f) / 1000.0f;
+        o["hold"] = s.axis[i].hold;
+        o["flips"] = s.axis[i].flips;
+        o["steps"] = s.axis[i].big_steps;
+        o["max_step"] = s.axis[i].max_step_us;
+        JsonArray tr = o["trace"].to<JsonArray>();
+        for (int k = 0; k < s.axis[i].trace_n && k < 8; k++) tr.add(s.axis[i].trace[k]);
     }
     JsonObject sw = d["sw"].to<JsonObject>();
     sw["recenter"] = (bool)s.sw_recenter_active;

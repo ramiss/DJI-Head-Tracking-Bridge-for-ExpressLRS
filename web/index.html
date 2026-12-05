@@ -248,6 +248,9 @@ function axisCard(a){
   <div class="err" data-err="${k}.target_crsf_ch" style="margin:-4px 0 6px 150px"></div>
   ${lim("in")}<div class="err" data-err="${k}.in_min" style="margin:-4px 0 6px 150px"></div>
   <div class="f"><label>Reverse</label><input type="checkbox" data-k="${k}.reverse"></div>
+  <div class="f"><label>Edge hold</label><input type="checkbox" data-k="${k}.edge_hold"></div>
+  <div class="dim" style="margin:-4px 0 8px 150px;font-size:12px">The O4 flips yaw and roll to the other end when you turn past the end of the range. With edge hold, the axis stays at the edge until you come back the same way.</div>
+  <div class="dim mono" style="margin:-4px 0 8px 150px;font-size:12px" id="flip_${a}">-</div>
   ${rng("deadband",0,0.2,0.005)}${rng("expo",0,1,0.01)}${rng("gain",0.1,3,0.05)}
   ${lim("out")}<div class="err" data-err="${k}.out_min" style="margin:-4px 0 6px 150px"></div>
   ${rng("park_offset",-500,500,1).replace("Park_offset","Park offset (µs)")}
@@ -420,7 +423,8 @@ function render(){
   $("#sbT").innerHTML=row("speed (auto-detected)",`${sbf.baud===200000?"200000 (fast)":"100000 (normal)"} · ${sbf.locked?"confirmed":"searching…"}`)+row("frame rate",sbf.fps?`${sbf.fps} fps (every ${(1000/sbf.fps).toFixed(1)} ms)`:"—")+row("speed changes",sbf.baud_switches)+row("frames",sbf.frames)+row("frame-lost flags",sbf.lost_flags)+row("failsafe flags",sbf.failsafe_flags)+row("last frame age",sbf.age_ms<0?"never":sbf.age_ms+" ms")+row("resyncs",sbf.resyncs)+row("UART framing / parity / overrun",`${sbf.fe} / ${sbf.pe} / ${sbf.ovr}`);
   // HT cards
   st.axes.forEach((a,i)=>{const n=AX[i];const e=$("#st_"+n);if(!e)return;e.textContent=a.state+(a.blend&&a.blend<100?` (${a.blend}%)`:"");e.className="pill "+(stCls[a.state]||"");
-    $("#vals_"+n).textContent=`in ${a.in||"-"} → live ${a.live} → out ${a.out} µs${a.rc?` · rc ${a.rc}`:""}`;
+    $("#vals_"+n).textContent=`in ${a.in||"-"} → live ${a.live} → out ${a.out} µs${a.rc?` · rc ${a.rc}`:""}${a.hold?` · HELD at ${a.hold>0?"top":"bottom"} edge`:""}`;
+    $("#flip_"+n).textContent=`flips ${a.flips} · steps >300 µs ${a.steps} · largest step ${a.max_step} µs`+(a.trace&&a.trace.length?` · last: ${a.trace.join(" ")}`:"")+(a.hold?` · HELD ${a.hold>0?"top":"bottom"}`:"");
     const ac=get(cfg,"ht.axes."+n)||{};const src=ac.source_sbus_ch||(st.sources&&st.sources[i])||0;
     const sbusOk=st.sbus_st&&st.sbus_st.age_ms>=0&&st.sbus_st.age_ms<200&&a.in>0;
     setRm("in_"+n,{title:`SBUS in (raw) · CH${src}`+(sbusOk?"":" · no signal"),value:sbusOk?a.in+" µs":"—",off:!sbusOk,
