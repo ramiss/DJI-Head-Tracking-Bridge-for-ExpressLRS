@@ -94,7 +94,8 @@ SEQ_MOD = 1 << 22
 class Pattern:
     """Deterministic frame contents, shared by generator and checker."""
 
-    def __init__(self, pinned, corrupt_every, arm=None):
+    def __init__(self, pinned, corrupt_every, arm=None, armed_hold=False):
+        self.armed_hold = armed_hold  # --armed: Wi-Fi is expected off the whole run
         self.pinned = pinned  # {channel index 0..15: raw value}
         self.corrupt_every = corrupt_every
         # arm cycling: (channel index, disarmed raw, armed raw, frames per half period) or None
@@ -180,6 +181,7 @@ class Stats:
             "tlm_bytes_sent": 0, "tlm_bytes_recv": 0,
             "silence_events_over_100ms": 0, "bridge_gaps_over_20ms": 0,
             "bridge_reboots": 0, "bridge_faults": 0, "bridge_poll_errors": 0,
+            "bridge_unreachable_while_disarmed": 0,
         }
         self.max_out_gap_ms = 0.0
         self.max_bridge_extra_ms = 0.0
@@ -365,17 +367,26 @@ def http_json(url, timeout=2.0):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
-def bridge_poller(base, st, stop):
+def bridge_poller(base, st, stop, pat, t0, rate):
     last_up = None
     last_fault = ""
+    fail_since = None   # first failed poll in the current run of failures
+    warned = False
+    locked_seen = False
     while not stop.is_set():
         try:
             s = http_json(base + "/api/status")
+            if fail_since is not None and warned:
+                st.event("bridge reachable again after %.0f s" % (time.perf_counter() - fail_since))
+            fail_since, warned = None, False
             up = s.get("t", 0)
             sysd = s.get("sys", {})
             if last_up is not None and up + 2000 < last_up:
                 st.inc("bridge_reboots")
                 st.event("BRIDGE RESTARTED (last reset: %s)" % sysd.get("last_reset"))
+            if sysd.get("wifi_locked") and not locked_seen:
+                locked_seen = True
+                st.event("bridge Wi-Fi is locked after a crash/watchdog reset (last reset: %s)" % sysd.get("last_reset"))
             last_up = up
             f = sysd.get("fault") or ""
             if f and f != last_fault:
@@ -399,9 +410,27 @@ def bridge_poller(base, st, stop):
                     "rx2fc_crc": s.get("dirs", {}).get("rx2fc", {}).get("crc"),
                     "rx2fc_ovr": s.get("dirs", {}).get("rx2fc", {}).get("ovr"),
                     "rx2fc_drops": s.get("dirs", {}).get("rx2fc", {}).get("drops"),
+                    "fault_restarts": sysd.get("fault_restarts"), "wifi_locked": sysd.get("wifi_locked"),
+                    "cfg_load": sysd.get("cfg_load"),
+                    "sbus_baud": s.get("sbus", {}).get("baud"), "sbus_locked": s.get("sbus", {}).get("locked"),
+                    "sbus_baud_switches": s.get("sbus", {}).get("baud_switches"),
                 }
         except Exception as e:  # noqa: BLE001 - Wi-Fi off (armed) or out of range
             st.inc("bridge_poll_errors")
+            now = time.perf_counter()
+            if fail_since is None:
+                fail_since = now
+            # Wi-Fi is expected off while armed. Disarmed for a long time and still
+            # unreachable: the bridge may have restarted after a crash (Wi-Fi then
+            # stays off until BOOT / power-cycle), or the idle timeout turned it off.
+            armed_now = pat.armed_at(int((now - t0) * rate)) if pat.arm else False
+            if armed_now:
+                fail_since = now  # only disarmed time counts
+            if not warned and not armed_now and now - fail_since > 30 and not pat.armed_hold:
+                warned = True
+                st.inc("bridge_unreachable_while_disarmed")
+                st.event("bridge unreachable for 30 s while disarmed (%s): crash restart with Wi-Fi "
+                         "locked? idle timeout? out of range?" % type(e).__name__)
         stop.wait(5.0)
 
 
@@ -525,6 +554,9 @@ def main():
                     else:
                         pinned_ch[sw["ch"]] = inactive
             print("bridge config: HT may change CH%s; pinned switch channels %s" % (sorted(allowed), pinned_ch))
+            if cfg.get("wifi", {}).get("idle_off"):
+                print("note: bridge Wi-Fi idle timeout is ON (%s s). Polling keeps it on; if the PC loses Wi-Fi "
+                      "for that long the AP turns off until arm+disarm, BOOT or power-cycle." % cfg["wifi"].get("idle_off_s"))
         except Exception as e:  # noqa: BLE001
             print("could not read bridge config (%s); using command-line settings" % e)
     if allowed & {1, 2}:
@@ -537,7 +569,7 @@ def main():
         pinned.pop(args.arm_ch - 1, None)
         arm = (args.arm_ch - 1, us_to_raw(arm_us[0]), us_to_raw(arm_us[1]), max(1, int(args.arm_cycle * args.rate)))
         print("arm cycling on CH%d: %.0f s disarmed / %.0f s armed" % (args.arm_ch, args.arm_cycle, args.arm_cycle))
-    pat = Pattern(pinned, args.corrupt_every, arm)
+    pat = Pattern(pinned, args.corrupt_every, arm, args.armed)
 
     def open_port(name):
         s = serial.Serial(name, args.baud, timeout=0.05, write_timeout=2)
@@ -564,7 +596,9 @@ def main():
         threads.append(threading.Thread(target=tlm_generator, args=(ser_fc, st, args, stop), daemon=True))
         threads.append(threading.Thread(target=tlm_checker, args=(ser_rx, st, stop_chk), daemon=True))
     if args.bridge:
-        threads.append(threading.Thread(target=bridge_poller, args=(args.bridge, st, stop_chk), daemon=True))
+        threads.append(threading.Thread(target=bridge_poller,
+                                        args=(args.bridge, st, stop_chk, pat, time.perf_counter(), args.rate),
+                                        daemon=True))
 
     print("HT-Bridge soak test: %s mode, %d baud, RC %.0f Hz, HT may change CH%s. Ctrl+C to stop."
           % ("single-port" if args.loop else "two-port", args.baud, args.rate, sorted(allowed) or "none"))

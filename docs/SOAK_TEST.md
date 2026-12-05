@@ -95,6 +95,7 @@ timestamp. Ctrl+C (or the end of `--duration`) prints a summary and a
 | No silence | time between RC frames out of the bridge | no gap > 100 ms |
 | Bridge-added gaps | gap out minus the gap the PC actually sent, which cancels PC/USB hiccups | ideally 0 over 20 ms |
 | No restarts / faults | `/api/status` uptime and fault (with `--bridge`) | 0 |
+| Bridge reachable while disarmed | with `--bridge`: 30 s of failed polls while disarmed prints a warning (a crash restart keeps Wi-Fi off until BOOT or a power-cycle; the Wi-Fi idle timeout, if enabled, also turns it off). Informational: a real restart also shows as an RC silence | 0 warnings |
 | No memory leak | bridge free heap at the first poll, the last poll and the lowest (with `--bridge`) | no steady fall over hours |
 
 The rig was checked against a simulated bridge. A healthy run passes. A dropped
