@@ -183,7 +183,7 @@ Passthrough is refused while armed. Details: [docs/PASSTHROUGH.md](docs/PASSTHRO
 - On the bench, with the link never up, it comes on about 2 s after boot.
 - **Recovery:** hold **BOOT** for 3 s to force the AP on for 5 minutes. Use this
   if a wrong arm channel makes the device think it is always armed.
-- Default TX power is low (8.5 dBm), because the device sits next to receivers.
+- Default TX power is low (5 dBm, about 3 mW): plenty for a phone within a few metres, less heat, and it sits next to receivers. Raise it on the Wi-Fi tab if you need more range.
 - AP name, password, channel and power changes apply the next time Wi-Fi starts.
 
 ## USB CLI

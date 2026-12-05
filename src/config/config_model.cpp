@@ -73,7 +73,7 @@ Config defaultConfig() {
     c.wifi.ssid[0] = '\0';
     strncpy(c.wifi.password, "htbridge", sizeof(c.wifi.password));
     c.wifi.channel = 6;
-    c.wifi.tx_power_dbm = 8.5f;
+    c.wifi.tx_power_dbm = 5.0f;  // ~3 mW: ample for a few metres, less heat on the bench
     c.wifi.on_delay_ms = 2000;
     return c;
 }
