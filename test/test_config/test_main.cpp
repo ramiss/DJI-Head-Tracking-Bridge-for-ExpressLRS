@@ -41,6 +41,7 @@ static void test_defaults_valid_and_as_specified() {
     TEST_ASSERT_EQUAL(1500, c.sw_arm.threshold_us);
     TEST_ASSERT_EQUAL(1700, c.sw_recenter.threshold_us);
     TEST_ASSERT_EQUAL(300, c.ramp_ms);
+    for (int i = 0; i < kNumAxes; i++) TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.4f, c.axis[i].gain);
     TEST_ASSERT_EQUAL(100, c.sbus_timeout_ms);
     TEST_ASSERT_EQUAL(500, c.sbus_hold_ms);
     TEST_ASSERT_EQUAL_STRING("htbridge", c.wifi.password);

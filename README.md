@@ -1,13 +1,13 @@
 ## DJI Head Tracking Bridge for ExpressLRS
 
-HT-Bridge is a Seeed XIAO ESP32-S3 that sits **inline** between an ExpressLRS  
-receiver and a flight controller on the CRSF link. It injects **DJI O4 goggles**  
-**head tracking**, which arrives as SBUS from the O4 air unit, into up to three RC  
-channels of your choice. ELRS input is prioritized and immediately passes through untouched.
+Provides for an ESP32-S3 to pass through ExpressLRS while also receiving the headtracking data from the 04 air unit's SBUS and sends those sbus channels to the flight controller as ExpressLRS channels.
 
-> **Status:** the firmware builds and the host unit tests pass. It has **not been**  
-> **verified on hardware**. Work through [docs/BENCH\_TEST.md](docs/BENCH_TEST.md)  
-> with **props off** before flying. HT-Bridge is in the RC path.
+Written for a Seeeduino XIAO ESP32-S3 
+
+ELRS input is prioritized and immediately passes through untouched.
+
+> **Status:** Bench test complete, currently in flight testing.  
+> Work through [docs/BENCH\_TEST.md](docs/BENCH_TEST.md)with **props off** before flying. 
 
 ## What it does
 
@@ -165,15 +165,6 @@ channel (your radio uses it), and notes CH14–16 as above.
     valid frames for 0.3 s, it tries the other speed. It uses the SBUS values only after 3 valid  
     frames in a row. The detected speed and frame rate are on the **Live** page (SBUS card).  
     Fast SBUS halves the time a frame takes on the wire (3 ms → 1.5 ms).
-*   **Flip at the range ends (edge hold):** turn past the end of the O4's range on yaw or roll
-    and its value flips to the other end. With **Edge hold** (per axis, on by default) HT-Bridge
-    holds the axis at the edge it left until the value flips back, i.e. until you come back the
-    same way. A flip is a jump of more than half the range, through the middle, within 3 frames;
-    no real head movement is that fast. The hold is dropped if SBUS is lost, and if the value
-    comes back near the centre while held, so an axis never stays stuck at an edge.
-    Diagnostics: each axis card shows flips, steps over 300 µs, the largest step, and the raw
-    values around the latest big step (3 before, the step, 4 after). With `log on` in the USB
-    CLI, every big step is also printed as `ht: yaw step ... [step] ...`.
 
 ## Receiver flashing mode (ESP32 USB emulates Betaflight passthrough)
 

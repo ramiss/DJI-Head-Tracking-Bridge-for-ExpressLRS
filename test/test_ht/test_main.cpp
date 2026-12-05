@@ -22,6 +22,7 @@ static void reset() {
     cfg.axis[AXIS_PITCH].target_crsf_ch = 6;
     cfg.axis[AXIS_YAW].target_crsf_ch = 7;
     cfg.axis[AXIS_ROLL].target_crsf_ch = 8;
+    for (int i = 0; i < kNumAxes; i++) cfg.axis[i].gain = 1.0f;  // pipeline tests use unity gain
     ht = HtProcessor();
     ht.setConfig(&cfg);
     now_us = 1000000;

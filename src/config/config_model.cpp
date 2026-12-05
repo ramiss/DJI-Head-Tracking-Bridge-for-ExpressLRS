@@ -43,7 +43,7 @@ static AxisCfg defaultAxis(uint8_t src) {
     a.edge_hold = true;  // the O4 flips yaw/roll at the range ends; harmless on pitch
     a.deadband = 0.0f;
     a.expo = 0.0f;
-    a.gain = 1.0f;
+    a.gain = 1.4f;
     a.out_min = 988;
     a.out_center = 1500;
     a.out_max = 2012;
