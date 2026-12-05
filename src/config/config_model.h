@@ -96,6 +96,8 @@ struct ValidationResult {
 
 // Validates every field and every safety guard. Shared by web, import and CLI.
 ValidationResult validate(const Config& c);
+// Same, into the caller's result (avoids a 3.4 KB copy on small task stacks).
+void validateInto(const Config& c, ValidationResult& r);
 
 // Allocation-free re-check of the safety-relevant subset of validate(), run
 // by core 1 on every config it adopts (belt and braces against memory

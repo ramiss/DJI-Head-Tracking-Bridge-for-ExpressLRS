@@ -5,6 +5,9 @@
 #include <ESPAsyncWebServer.h>
 #include <Update.h>
 
+#include <memory>
+#include <new>
+
 #include "bridge/bridge_core.h"
 #include "config/config_manager.h"
 #include "diag/status_json.h"
@@ -113,10 +116,12 @@ void handlePostConfig(AsyncWebServerRequest* req) {
     if (!body) return sendErr(req, 400, "missing or too large body");
     JsonDocument in;
     if (deserializeJson(in, body, len)) return sendErr(req, 400, "invalid JSON");
-    ValidationResult errs;
-    bool ok = cfgmgr::applyJson(in.as<JsonVariantConst>(), errs);
+    // 3.4 KB: on the heap, not the AsyncTCP task stack.
+    std::unique_ptr<ValidationResult> errs(new (std::nothrow) ValidationResult());
+    if (!errs) return sendErr(req, 503, "low memory, try again");
+    bool ok = cfgmgr::applyJson(in.as<JsonVariantConst>(), *errs);
     JsonDocument d;
-    cfgmgr::writeErrors(errs, d.to<JsonObject>());
+    cfgmgr::writeErrors(*errs, d.to<JsonObject>());
     d["ok"] = ok;
     configResponse(d);
     sendJson(req, ok ? 200 : 422, d);
@@ -126,10 +131,11 @@ void handleImport(AsyncWebServerRequest* req) {
     size_t len;
     const char* body = bodyOf(req, len);
     if (!body) return sendErr(req, 400, "missing or too large body");
-    ValidationResult errs;
-    bool ok = cfgmgr::importText(body, len, errs);
+    std::unique_ptr<ValidationResult> errs(new (std::nothrow) ValidationResult());
+    if (!errs) return sendErr(req, 503, "low memory, try again");
+    bool ok = cfgmgr::importText(body, len, *errs);
     JsonDocument d;
-    cfgmgr::writeErrors(errs, d.to<JsonObject>());
+    cfgmgr::writeErrors(*errs, d.to<JsonObject>());
     d["ok"] = ok;
     configResponse(d);
     sendJson(req, ok ? 200 : 422, d);

@@ -44,11 +44,8 @@ bool dirty() {
 store::LoadResult loadResult() { return s_how; }
 
 static bool commit(const Config& c, ValidationResult& errs) {
-    ValidationResult v = validate(c);
-    if (!v.ok()) {
-        errs = v;
-        return false;
-    }
+    validateInto(c, errs);  // errs is empty here (callers stop on earlier errors)
+    if (!errs.ok()) return false;
     if (!runtimeGuardsOk(c)) {  // core 1 would fault and restart on it: never publish
         errs.add("", "config rejected by the bridge's runtime guards");
         return false;

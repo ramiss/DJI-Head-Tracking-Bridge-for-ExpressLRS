@@ -115,8 +115,9 @@ static void checkSwitch(ValidationResult& r, const char* name, const SwitchCfg& 
     if (s.threshold_us < 900 || s.threshold_us > 2100) r.add(f, "threshold must be 900..2100 us");
 }
 
-ValidationResult validate(const Config& c) {
-    ValidationResult r;
+// Fills the caller's result (3.4 KB): no second copy on the caller's stack.
+void validateInto(const Config& c, ValidationResult& r) {
+    r.count = 0;
     char f[48];
 
     if (!isValidCrsfBaud(c.crsf_baud)) r.add("link.crsf_baud", "unsupported baud rate");
@@ -185,6 +186,11 @@ ValidationResult validate(const Config& c) {
     if (!isValidTxPower(c.wifi.tx_power_dbm)) r.add("wifi.tx_power_dbm", "unsupported TX power");
     if (c.wifi.on_delay_ms > 60000) r.add("wifi.on_delay_ms", "delay must be 0..60000 ms");
     if (c.wifi.idle_off_s < 30 || c.wifi.idle_off_s > 3600) r.add("wifi.idle_off_s", "idle timeout must be 30..3600 s");
+}
+
+ValidationResult validate(const Config& c) {
+    ValidationResult r;
+    validateInto(c, r);
     return r;
 }
 
@@ -492,11 +498,8 @@ bool configFromJsonText(const char* text, size_t len, Config& out, ValidationRes
     Config c = defaultConfig();
     mergeJson(doc.as<JsonVariantConst>(), c, errs);
     if (!errs.ok()) return false;
-    ValidationResult v = validate(c);
-    if (!v.ok()) {
-        errs = v;
-        return false;
-    }
+    validateInto(c, errs);
+    if (!errs.ok()) return false;
     out = c;
     return true;
 }
