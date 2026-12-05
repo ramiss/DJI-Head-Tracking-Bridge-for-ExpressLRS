@@ -189,8 +189,7 @@ Passthrough is refused while armed. Details: [docs/PASSTHROUGH.md](docs/PASSTHRO
   phone or laptop connected. The timer restarts whenever a client is connected. To
   get Wi-Fi back: arm then disarm (props off!), power-cycle, or hold BOOT 3 s. It is
   off by default because the BOOT button is usually not reachable inside an airframe;
-  only enable it if arming/power-cycling is an easy way back for you. The Live page
-  shows `idle off in N s` during the last 2 minutes.
+  only enable it if arming/power-cycling is an easy way back for you.
 - AP name, password, channel and power changes apply the next time Wi-Fi starts.
 
 ## USB CLI

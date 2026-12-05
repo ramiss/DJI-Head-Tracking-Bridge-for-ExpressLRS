@@ -406,7 +406,7 @@ function render(){
   p+=pill(st.armed?"ARMED":(st.armed_latched?"armed (link lost)":"disarmed"),st.armed||st.armed_latched?"bad":"ok");
   st.axes.forEach((a,i)=>p+=pill(`${AX[i]}: ${a.state}`,stCls[a.state]));
   if(st.pt.active)p+=pill("RX FLASHING MODE","bad");
-  p+=pill(`Wi-Fi ${st.wifi.clients} client(s)${st.wifi.forced_s?` · forced ${st.wifi.forced_s}s`:""}${st.wifi.idle_off_in_s&&st.wifi.idle_off_in_s<=120?` · idle off in ${st.wifi.idle_off_in_s}s`:""}`);
+  p+=pill(`Wi-Fi ${st.wifi.clients} client(s)${st.wifi.forced_s?` · forced ${st.wifi.forced_s}s`:""}`);
   $("#pills").innerHTML=p;
   setBars("#barsIn","#lblIn",st.rc_in,null);
   setBars("#barsSb","#lblSb",st.sbus,src);
