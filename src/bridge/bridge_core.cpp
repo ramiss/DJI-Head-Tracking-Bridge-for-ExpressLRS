@@ -651,6 +651,7 @@ static HTB_IRAM void publish() {
     w.armed = c1.arm.armed();
     w.armed_switch = c1.arm.armedSwitch();
     w.fm_armed_hint = c1.arm.fmFresh() && c1.arm.fmArmedHint();
+    w.fm_learned = c1.arm.fmLearned() ? 1 : 0;
     w.fm_age_ms = c1.arm.fmFresh() ? c1.now_ms - c1.arm.lastFmMs() : 0xFFFFFFFFu;
     w.sw_recenter_active = c1.ht.recenterSwitchActive();
     w.sw_disable_active = c1.ht.disableActive();

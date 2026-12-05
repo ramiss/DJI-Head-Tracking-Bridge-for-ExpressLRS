@@ -118,12 +118,45 @@ pio test -e native                  # host unit tests
     Optionally set the recenter and disable HT (force centre) switches.
 9.  Press **Save**. Settings apply live as you edit. Save makes them permanent.
 
-## Flight controller settings (Betaflight)
+## Flight controller settings
 
-*   Serial RX on the UART wired to D8/D9, provider **CRSF**, not inverted, not half-duplex.
-*   **Disable CRSF baud negotiation:** `set crsf_use_negotiated_baud = OFF`.  
-    HT-Bridge v1 does not follow negotiated baud changes, and the UI warns if it sees them.
-*   Map the HT target channels to your gimbal or camera servos (or modes) as usual.
+All three need a **full-duplex** CRSF UART (TX and RX wires) on the UART wired to D8/D9,
+not inverted, not half-duplex. HT-Bridge passes every frame type through byte-for-byte, so
+telemetry (including ArduPilot passthrough telemetry), Lua and MSP work as without it. Map the
+HT target channels to your gimbal or camera servos (or modes) as usual.
+
+**The arm channel matters.** HT-Bridge uses it to turn Wi-Fi off and to refuse Save, firmware
+update and reboot while armed (a flash write briefly pauses the RC path). If you arm with a
+**stick gesture** instead of a switch, HT-Bridge cannot see that you are armed: use a switch,
+or the flight-mode hint below.
+
+### Betaflight
+
+*   Serial RX, provider **CRSF**.
+*   **Disable CRSF baud negotiation:** `set crsf_use_negotiated_baud = OFF` (the default).  
+    HT-Bridge does not follow negotiated baud changes, and the UI warns if it sees them.
+*   Flight-mode hint: works as is (Betaflight marks disarmed with `*`, `!` or `?`).
+
+### INAV
+
+*   Receiver type Serial, provider **CRSF**. INAV has no CRSF baud negotiation.
+*   Arming is always on a switch (ARM mode): set the same channel as HT-Bridge's arm channel.
+*   Flight-mode hint: works as is (INAV sends `OK`, `WAIT` or `!ERR` while disarmed).
+
+### ArduPilot
+
+*   `SERIALx_PROTOCOL = 23` (RCIN) on the UART, `RSSI_TYPE = 3`.
+*   **Set RC_OPTIONS bit 13** (use 420 kbaud for ELRS). Without it ArduPilot runs CRSF at
+    416 kbaud, about 0.8 % off HT-Bridge's 420 kbaud.
+*   **Arming:** ArduPilot often arms with the rudder stick, which HT-Bridge cannot see. Use an
+    arm switch (`RCx_OPTION = 153`, Arm/Disarm) on HT-Bridge's arm channel, or enable the
+    RC_OPTIONS option *"annotate CRSF flight mode with * on disarm"* and turn on HT-Bridge's
+    flight-mode hint. Without that option ArduPilot's flight-mode string looks the same armed
+    and disarmed, and the hint stays inactive.
+*   ArduPilot accepts a baud change if the radio side proposes one (CRSFv3). ELRS does not
+    propose one; if the UI ever shows *CRSF baud negotiation detected*, the link will break.
+*   ArduPilot's own note: rebooting the autopilot over MAVLink can lose the CRSF receiver until
+    the receiver is power-cycled.
 
 ## ELRS receiver settings
 

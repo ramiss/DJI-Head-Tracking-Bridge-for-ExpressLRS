@@ -173,6 +173,7 @@ size_t buildJson(char* buf, size_t cap) {
     d["fm"] = (const char*)s.flight_mode;  // copy, not a pointer (see config_model toJson)
     d["fm_armed"] = (bool)s.fm_armed_hint;
     d["fm_fresh"] = s.fm_age_ms != 0xFFFFFFFFu;
+    d["fm_learned"] = (bool)s.fm_learned;
 
     d["ht_frozen"] = (bool)s.ht_frozen;
     JsonArray ax = d["axes"].to<JsonArray>();

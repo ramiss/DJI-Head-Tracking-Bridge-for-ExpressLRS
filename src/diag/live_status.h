@@ -89,6 +89,7 @@ struct LiveSnapshot {
     uint8_t sw_recenter_active;
     uint8_t sw_disable_active;
     uint8_t passthrough;       // 1 = active
+    uint8_t fm_learned;        // 1 = FC has shown a recognised disarm marker (hint usable)
     char flight_mode[16];      // last FC flight mode string
     uint32_t fm_age_ms;
 

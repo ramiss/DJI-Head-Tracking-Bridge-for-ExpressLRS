@@ -149,7 +149,7 @@ progress{width:100%}
     <div class="grid" id="switches"></div>
     <div class="card"><h2>Arm detection</h2>
       <div class="f"><label>Use FC flight-mode hint</label><input type="checkbox" data-k="switches.arm_use_fm_hint"></div>
-      <p class="dim">When enabled, the device also counts as armed when the FC's CRSF flight-mode string has no disarmed suffix (<span class="mono">*</span>, <span class="mono">!</span> or <span class="mono">?</span>). It can only add "armed", never remove it. FC flight mode: <span class="mono" id="fmNow">-</span></p>
+      <p class="dim">When enabled, the device also counts as armed when the FC's CRSF flight-mode string does not say "disarmed". It can only add "armed", never remove it. Betaflight: works as is (disarmed = <span class="mono">*</span>, <span class="mono">!</span> or <span class="mono">?</span> suffix). INAV: works as is (disarmed = <span class="mono">OK</span>, <span class="mono">WAIT</span>, <span class="mono">!ERR</span>). ArduPilot: set the RC_OPTIONS option "annotate CRSF flight mode with * on disarm"; without it ArduPilot's string never says disarmed and the hint stays inactive. The hint only acts after the FC has shown a disarmed marker once since boot. FC flight mode: <span class="mono" id="fmNow">-</span></p>
     </div>
   </section>
 
@@ -439,7 +439,7 @@ function render(){
   // switches
   const swv=(c)=>c?`CH${c}: ${st.rc_in[c-1]} µs`:"no channel";
   if(cfg){[["recenter",st.sw.recenter],["disable",st.sw.disable],["arm",st.armed_sw]].forEach(([n,on])=>{const e=$("#sw_"+n);e.textContent=on?"ACTIVE":"inactive";e.className="pill "+(on?(n==="arm"?"bad":"warn"):"");$("#swv_"+n).textContent=swv(cfg.switches[n].ch);});}
-  $("#fmNow").textContent=st.fm_fresh?`"${st.fm}" → ${st.fm_armed?"armed":"disarmed"}`:"none received";
+  $("#fmNow").textContent=st.fm_fresh?`"${st.fm}" → ${st.fm_armed?"armed":"disarmed"}${st.fm_learned?"":" (hint inactive: no disarmed marker seen from this FC yet)"}`:"none received";
   // banners
   $("#ptBanner").classList.toggle("show",st.pt.active);$("#ptBaud").textContent=st.pt.baud;$("#ptIdle").textContent=st.pt.idle_s;$("#ptIdleMax").textContent=st.pt.idle_limit_s;
   const neg=st.baud_neg.proposals>0||st.baud_neg.responses>0;$("#negBanner").classList.toggle("show",neg);

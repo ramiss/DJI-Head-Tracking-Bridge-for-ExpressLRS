@@ -459,6 +459,35 @@ static void test_flight_mode_hint() {
     TEST_ASSERT_TRUE(flightModeIndicatesArmed("AIR"));
     TEST_ASSERT_TRUE(flightModeIndicatesArmed("!FS!"));  // failsafe: conservative
     TEST_ASSERT_FALSE(flightModeIndicatesArmed(""));
+    // INAV disarmed strings
+    TEST_ASSERT_FALSE(flightModeIndicatesArmed("OK"));
+    TEST_ASSERT_FALSE(flightModeIndicatesArmed("WAIT"));
+    TEST_ASSERT_FALSE(flightModeIndicatesArmed("!ERR"));
+    TEST_ASSERT_TRUE(flightModeIndicatesArmed("ANGL"));
+    TEST_ASSERT_TRUE(flightModeIsDisarmMarker("MANU*"));   // ArduPilot with the '*' option
+    TEST_ASSERT_FALSE(flightModeIsDisarmMarker("MANU"));
+    TEST_ASSERT_FALSE(flightModeIsDisarmMarker("!FS!"));
+}
+
+static void test_fm_hint_needs_a_disarm_marker_first() {
+    // ArduPilot without the '*' option: "MANU" both disarmed and armed.
+    ArmTracker a;
+    a.onRcFrame(false, 100);
+    a.onFlightMode("MANU", 100);
+    a.update(100, true);
+    TEST_ASSERT_FALSE(a.fmLearned());
+    TEST_ASSERT_FALSE(a.armed());  // not stuck "armed"
+    // INAV: disarmed "OK" teaches it, then "ACRO" counts as armed.
+    ArmTracker b;
+    b.onRcFrame(false, 100);
+    b.onFlightMode("OK", 100);
+    b.update(100, true);
+    TEST_ASSERT_TRUE(b.fmLearned());
+    TEST_ASSERT_FALSE(b.armed());
+    b.onFlightMode("ACRO", 200);
+    b.onRcFrame(false, 200);
+    b.update(200, true);
+    TEST_ASSERT_TRUE(b.armed());
 }
 
 static void test_arm_tracker() {
@@ -473,7 +502,8 @@ static void test_arm_tracker() {
     a.update(100 + kLinkTimeoutMs + 1, false);
     TEST_ASSERT_FALSE(a.linkUp());
     TEST_ASSERT_FALSE(a.armed());
-    // FM hint ORs in when enabled.
+    // FM hint ORs in when enabled (after a disarm marker has been seen).
+    a.onFlightMode("ACRO*", 1990);
     a.onRcFrame(false, 2000);
     a.onFlightMode("ACRO", 2000);
     a.update(2000, false);
@@ -618,6 +648,7 @@ int main(int, char**) {
     RUN_TEST(test_switch_threshold_and_invert);
     RUN_TEST(test_edge_detector);
     RUN_TEST(test_flight_mode_hint);
+    RUN_TEST(test_fm_hint_needs_a_disarm_marker_first);
     RUN_TEST(test_arm_tracker);
     RUN_TEST(test_edge_hold_smooth_sweep_never_holds);
     RUN_TEST(test_edge_hold_flip_over_top_holds_until_flip_back);
