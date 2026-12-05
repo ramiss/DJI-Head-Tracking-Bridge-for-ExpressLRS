@@ -234,8 +234,20 @@ void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient*, AwsEventType, void*, uint
 
 bool isCaptiveRequest(AsyncWebServerRequest* req) {
     String host = req->host();
-    return host.length() && host != "192.168.4.1";
+    return host.length() && host != "192.168.4.1" && host != "192.168.4.1:80";
 }
+
+// Our DNS answers every name with 192.168.4.1. So a phone's connectivity
+// probe (or any URL typed while connected) reaches us under a foreign host
+// name. Registered first, this sends every such request, whatever its path, to
+// the real address. The captive-portal popup then shows http://192.168.4.1/,
+// never the UI under someone else's name.
+class CaptiveRedirect : public AsyncWebHandler {
+   public:
+    bool canHandle(AsyncWebServerRequest* req) const override { return isCaptiveRequest(req); }
+    void handleRequest(AsyncWebServerRequest* req) override { req->redirect("http://192.168.4.1/"); }
+    bool isRequestHandlerTrivial() const override { return true; }
+};
 
 }  // namespace
 
@@ -246,6 +258,7 @@ void scheduleReboot(uint32_t delay_ms, Reason why) {
 }
 
 void begin() {
+    s_server.addHandler(new CaptiveRedirect());  // first: foreign host names never reach the UI routes
     s_ws.onEvent(onWsEvent);
     s_server.addHandler(&s_ws);
 
@@ -303,7 +316,7 @@ void begin() {
 
     // Captive portal: anything else (OS connectivity checks etc.) -> UI.
     s_server.onNotFound([](AsyncWebServerRequest* req) {
-        if (isCaptiveRequest(req) || req->method() == HTTP_GET) {
+        if (req->method() == HTTP_GET) {  // unknown page on our own address
             req->redirect("http://192.168.4.1/");
             return;
         }
