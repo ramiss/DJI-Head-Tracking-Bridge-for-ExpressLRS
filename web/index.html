@@ -234,6 +234,7 @@ function axisCard(a){
   <div class="f"><label>Enabled</label><input type="checkbox" data-k="${k}.enabled"></div>
   <div class="f"><label>SBUS source</label><div class="row" style="flex-wrap:nowrap"><select data-k="${k}.source_sbus_ch" data-num="1">${chOpts(false)}</select><button class="b" data-detect="${a}" title="Move only this axis for 5 s">Detect</button></div></div>
   <div class="f"><label>CRSF target</label><select data-k="${k}.target_crsf_ch" data-num="1">${chOpts(true)}</select></div>
+  <div class="dim" style="margin:-4px 0 6px 150px;font-size:12px">Overwrites this channel: whatever the receiver sends on it is replaced before it reaches the FC.</div>
   <div class="err" data-err="${k}.target_crsf_ch" style="margin:-4px 0 6px 150px"></div>
   ${lim("in")}<div class="err" data-err="${k}.in_min" style="margin:-4px 0 6px 150px"></div>
   <div class="f"><label>Reverse</label><input type="checkbox" data-k="${k}.reverse"></div>
