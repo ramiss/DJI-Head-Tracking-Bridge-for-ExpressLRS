@@ -125,7 +125,7 @@ size_t buildJson(char* buf, size_t cap) {
     d["armed"] = (bool)s.armed;
     d["armed_sw"] = (bool)s.armed_switch;
     d["armed_latched"] = supervisor::armedLatched();
-    d["fm"] = s.flight_mode;
+    d["fm"] = (const char*)s.flight_mode;  // copy, not a pointer (see config_model toJson)
     d["fm_armed"] = (bool)s.fm_armed_hint;
     d["fm_fresh"] = s.fm_age_ms != 0xFFFFFFFFu;
 

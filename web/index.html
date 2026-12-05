@@ -272,7 +272,10 @@ $$("[data-k]").forEach(el=>{
 });
 
 async function loadCfg(){
-  const j=await api("/api/config");if(!j.config)return;cfg=j.config;meta=j.meta;
+  let j={};
+  for(let i=0;;i++){try{j=await api("/api/config");}catch(e){j={};}if(j.config)break;
+    if(i===2)toast("Could not load the configuration, retrying…",3000);await new Promise(r=>setTimeout(r,1000));}
+  cfg=j.config;meta=j.meta;
   $("#baudSel").innerHTML=meta.bauds.map(b=>`<option value="${b}">${b}</option>`).join("");
   $("#txpSel").innerHTML=meta.tx_powers.map(b=>`<option value="${b}">${b}</option>`).join("");
   fillForm();

@@ -262,8 +262,10 @@ void toJson(const Config& c, JsonObject o) {
     sw["arm_use_fm_hint"] = c.arm_use_fm_hint;
 
     JsonObject w = o["wifi"].to<JsonObject>();
-    w["ssid"] = c.wifi.ssid;
-    w["password"] = c.wifi.password;
+    // Cast: ArduinoJson 7 treats const char[N] as a string literal and stores only a
+    // pointer. Callers often pass a temporary Config (cfgmgr::current()), so force a copy.
+    w["ssid"] = (const char*)c.wifi.ssid;
+    w["password"] = (const char*)c.wifi.password;
     w["channel"] = c.wifi.channel;
     w["tx_power_dbm"] = r3(c.wifi.tx_power_dbm);
     w["on_delay_ms"] = c.wifi.on_delay_ms;

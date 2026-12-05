@@ -209,10 +209,24 @@ static void test_field_validation() {
     }
 }
 
+// Regression: ArduinoJson 7 stores const char[N] by pointer. toJson() is called
+// on temporaries (cfgmgr::current()), so its strings must be copied.
+void test_tojson_copies_strings() {
+    Config c = defaultConfig();
+    strcpy(c.wifi.ssid, "MyAP");
+    strcpy(c.wifi.password, "secret123");
+    JsonDocument d;
+    toJson(c, d.to<JsonObject>());
+    memset(c.wifi.ssid, 0xDC, sizeof(c.wifi.ssid) - 1);  // source changes / goes away
+    memset(c.wifi.password, 0xDC, sizeof(c.wifi.password) - 1);
+    TEST_ASSERT_EQUAL_STRING("MyAP", d["wifi"]["ssid"].as<const char*>());
+    TEST_ASSERT_EQUAL_STRING("secret123", d["wifi"]["password"].as<const char*>());
+}
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_defaults_valid_and_as_specified);
     RUN_TEST(test_json_roundtrip);
+    RUN_TEST(test_tojson_copies_strings);
     RUN_TEST(test_partial_merge_keeps_other_fields);
     RUN_TEST(test_merge_type_errors_reported);
     RUN_TEST(test_defaults_on_corruption);
