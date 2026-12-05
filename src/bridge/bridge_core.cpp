@@ -537,11 +537,19 @@ static HTB_IRAM void sbusIn() {
     }
 }
 
+// RX FIFO overflow: bytes were lost and the FIFO is reset, as ESP-IDF's own
+// UART driver does ("When fifo overflows, we reset the fifo"). Without the
+// reset the FIFO byte count was seen to stay out of step after an overflow:
+// each frame's tail only appeared with the next frame, the framer abandoned
+// every frame at the false idle gap, and the FC got frames with a pause inside
+// (ArduPilot: "No RC Receiver"), until a restart. Up to one FIFO (~3 ms at
+// 420k) of data is dropped; a frame cut short stays invalid (CRC).
 static HTB_IRAM void checkUartErrors() {
     uint32_t r;
     r = uart_ll_get_intraw_mask(U_RX) & kUartErrMask;
     if (r) {
         if (r & UART_INTR_RXFIFO_OVF) {
+            uart_ll_rxfifo_rst(U_RX);
             if (c1.pt)
                 c1.work.pt_rx_overruns++;
             else
@@ -553,14 +561,22 @@ static HTB_IRAM void checkUartErrors() {
     }
     r = uart_ll_get_intraw_mask(U_FC) & kUartErrMask;
     if (r) {
-        if (r & UART_INTR_RXFIFO_OVF) c1.work.fc2rx.uart_overrun++;
+        if (r & UART_INTR_RXFIFO_OVF) {
+            uart_ll_rxfifo_rst(U_FC);
+            c1.work.fc2rx.uart_overrun++;
+        }
         if (r & UART_INTR_FRAM_ERR) c1.work.fc2rx.uart_frame_err++;
         if (r & UART_INTR_PARITY_ERR) c1.work.fc2rx.uart_parity_err++;
         uart_ll_clr_intsts_mask(U_FC, r);
     }
     r = uart_ll_get_intraw_mask(U_SB) & kUartErrMask;
     if (r) {
-        if (r & UART_INTR_RXFIFO_OVF) c1.work.sbus_uart_overrun++;
+        if (r & UART_INTR_RXFIFO_OVF) {
+            uart_ll_rxfifo_rst(U_SB);
+            c1.sbus.reset();
+            c1.sb_gap = true;
+            c1.work.sbus_uart_overrun++;
+        }
         if (r & UART_INTR_FRAM_ERR) c1.work.sbus_uart_frame_err++;
         if (r & UART_INTR_PARITY_ERR) c1.work.sbus_uart_parity_err++;
         if (r & (UART_INTR_FRAM_ERR | UART_INTR_PARITY_ERR)) c1.sb_activity += 8;  // wrong speed looks like this

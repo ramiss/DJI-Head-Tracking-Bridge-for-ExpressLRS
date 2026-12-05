@@ -78,6 +78,8 @@ On the ESP32-S3, any SPI-flash write parks core 1 for its duration.
 - [ ] **Wi-Fi start** (first boot after flashing may write PHY calibration data to NVS): measure any gap.
 - [ ] The supervisor does not reset the device during any of the above (`max core-1 stall` in the UI).
 
+- [ ] **Recovery after a receive overrun**: with the link running, Save a few times (each flash write parks the bridge for long enough to overflow the receive FIFO). In the USB terminal, `status` may show `ovr` going up. After each one, `ELRS link: UP` stays, the fps stays at the packet rate, and `frames` keeps rising at that rate. (Before the fix, one overrun could leave the link "down" with bytes still flowing and the FC reporting "No RC Receiver" until a restart.)
+
 ## 9. Receiver passthrough flashing
 See [PASSTHROUGH.md](PASSTHROUGH.md).
 - [ ] ELRS Configurator → Betaflight Passthrough → receiver flashed OK.
