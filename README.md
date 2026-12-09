@@ -4,10 +4,12 @@ Provides for an ESP32-S3 to pass through ExpressLRS while also receiving the hea
 
 Written for a Seeeduino XIAO ESP32-S3 
 
-ELRS input is prioritized and immediately passes through untouched.
+ELRS input is prioritized and immediately passes through untouched.  
+  
+Measured latency introduced by the ESP and this firmware is averaging 24 µs, and at worst about 70 µs - which is about 7 / 100,000's of a second added latency.
 
-> **Status:** Bench test complete, currently in flight testing.  
-> Work through [docs/BENCH\_TEST.md](docs/BENCH_TEST.md)with **props off** before flying. 
+\> **Status:** Bench test complete, currently in flight testing.  
+\> Work through [docs/BENCH\_TEST.md](docs/BENCH_TEST.md)with **props off** before flying. 
 
 ## What it does
 
@@ -37,6 +39,24 @@ ELRS input is prioritized and immediately passes through untouched.
 
 ## Wiring
 
+Three ESP32-S3 boards are supported, each with its own build target. The firmware is the  
+same; only the pins and the status LED differ. All logic is 3.3 V. SBUS is inverted in the  
+UART hardware, so no external inverter is needed. Pins are defined in  
+[src/board\_pins.h](src/board_pins.h) (XIAO defaults) and overridden per board in  
+[platformio.ini](platformio.ini).
+
+| Board | Build target | Flash | Wi-Fi antenna | Status LED |
+| --- | --- | --- | --- | --- |
+| Seeed XIAO ESP32-S3 | `xiao_s3` (default) | 8 MB | external, U.FL (**must be fitted**) | orange user LED |
+| ESP32-S3 SuperMini | `supermini_s3` | 4 MB | on-board ceramic | RGB (WS2812) on GPIO48 |
+| Adafruit QT Py ESP32-S3 (8 MB, no PSRAM) | `qtpy_s3` | 8 MB | on-board PCB | RGB NeoPixel on GPIO39 |
+| Adafruit QT Py ESP32-S3 (4 MB + 2 MB PSRAM) | `qtpy_s3_n4r2` | 4 MB | on-board PCB | RGB NeoPixel on GPIO39 |
+
+> The SuperMini and QT Py targets build, but have **not yet been tested on hardware**.  
+> Run the full [bench test](docs/BENCH_TEST.md) on them before flying.
+
+### Seeed XIAO ESP32-S3
+
 | Signal | From → To | XIAO pin | GPIO |
 | --- | --- | --- | --- |
 | CRSF in (RC, link stats) | ELRS RX **TX** pad → HT-Bridge | **D7** | 44 |
@@ -57,8 +77,68 @@ ELRS input is prioritized and immediately passes through untouched.
                  +-------------------------+
 ```
 
-All logic is 3.3 V. SBUS is inverted in the UART hardware, so no external  
-inverter is needed. Pins are defined in [src/board\_pins.h](src/board_pins.h).
+### ESP32-S3 SuperMini
+
+The pads are labelled with their GPIO numbers. Clones differ in pin order along the  
+edges, so go by the labels, not by position.
+
+| Signal | From → To | SuperMini pad | GPIO |
+| --- | --- | --- | --- |
+| CRSF in (RC, link stats) | ELRS RX **TX** pad → HT-Bridge | **4** | 4 |
+| CRSF out (telemetry) | HT-Bridge → ELRS RX **RX** pad | **5** | 5 |
+| CRSF out (RC) | HT-Bridge → FC UART **RX** pad | **6** | 6 |
+| CRSF in (telemetry) | FC UART **TX** pad → HT-Bridge | **7** | 7 |
+| SBUS in (head tracking) | O4 **yellow S.Bus** wire → HT-Bridge | **2** | 2 |
+| Power | FC 5 V BEC → SuperMini **5V**, common **GND** |   |   |
+
+```plaintext
+                 +--------------------------+
+ ELRS RX  TX ---->| 4      ESP32-S3        6 |----> RX  FC (serial RX UART)
+          RX <----| 5      SuperMini       7 |<---- TX
+                 |                          |
+ DJI O4 S.Bus --->| 2 (inverted in HW)       |
+                 |                    5V GND |<---- FC 5 V BEC / GND
+                 |  USB-C: CLI + passthrough |
+                 +--------------------------+
+```
+
+*   Status LED: the RGB LED on GPIO48 shows the same blink patterns as the XIAO's LED,  
+    in **green** (normal), **red** (safe mode) or **blue** (receiver passthrough). Some  
+    clones wire the LED with red and green swapped.
+*   Leave GPIO 0, 3, 45, 46 (strapping), 19/20 (USB) and 43/44 (boot log UART) unconnected.
+
+### Adafruit QT Py ESP32-S3
+
+Both versions (8 MB no PSRAM, and 4 MB + 2 MB PSRAM) use the same pins. Pick the build target  
+for yours: `qtpy_s3` or `qtpy_s3_n4r2`.
+
+| Signal | From → To | QT Py pin | GPIO |
+| --- | --- | --- | --- |
+| CRSF in (RC, link stats) | ELRS RX **TX** pad → HT-Bridge | **RX** | 16 |
+| CRSF out (telemetry) | HT-Bridge → ELRS RX **RX** pad | **TX** | 5 |
+| CRSF out (RC) | HT-Bridge → FC UART **RX** pad | **A0** | 18 |
+| CRSF in (telemetry) | FC UART **TX** pad → HT-Bridge | **A1** | 17 |
+| SBUS in (head tracking) | O4 **yellow S.Bus** wire → HT-Bridge | **A2** | 9 |
+| Power | FC 5 V BEC → QT Py **5V**, common **GND** |   |   |
+
+```plaintext
+                        +-----------------------+
+ FC (serial RX)  RX <---| A0                5V  |<---- FC 5 V BEC
+                 TX --->| A1                GND |<---- GND
+ DJI O4 S.Bus --------->| A2    QT Py       3V  |
+                        | A3    ESP32-S3    MO  |
+                        | SDA               MI  |
+                        | SCL               SCK |
+ ELRS RX  RX <----------| TX                RX  |<---- TX  ELRS RX
+                        |  USB-C: CLI, passthru |
+                        +-----------------------+
+```
+
+*   Status LED: the NeoPixel (GPIO39, powered through GPIO38) shows the same blink patterns  
+    as the XIAO's LED, in **green** (normal), **red** (safe mode) or **blue** (receiver passthrough).
+*   The STEMMA QT connector, A3, SDA, SCL, MO, MI and SCK are not used.
+*   Flashing HT-Bridge replaces the QT Py's UF2 bootloader. Flash over USB with PlatformIO
+    (or hold **BOOT** while plugging in); drag-and-drop UF2 is no longer available.
 
 ## Build and flash
 
@@ -69,6 +149,9 @@ pio run -e xiao_s3                  # build
 pio run -e xiao_s3 -t upload        # flash over USB
 pio test -e native                  # host unit tests
 ```
+
+For another board, replace `xiao_s3` with its build target (see [Wiring](#wiring)):  
+`supermini_s3`, `qtpy_s3` or `qtpy_s3_n4r2`. The bring-up build `xiao_s3_diag` exists for the XIAO only.
 
 *   The platform is pinned to **pioarduino 55.03.37** (Arduino-ESP32 3.3.7, ESP-IDF 5.5).  
     Newer pioarduino releases (55.03.38 and later) require **PlatformIO Core ≥ 6.2**.  
@@ -89,16 +172,16 @@ pio test -e native                  # host unit tests
     It prints each startup step, the Wi-Fi AP state and a status line every 2 s, plus a crash dump if one occurs.  
     Receiver passthrough is not available in this build.
 *   Later updates can also go over Wi-Fi: **Firmware** tab → upload  
-    `.pio/build/xiao_s3/firmware.bin`. This only works while disarmed.  
+    `.pio/build/<target>/firmware.bin` (for example `.pio/build/xiao_s3/firmware.bin`). This only works while disarmed.  
     An OTA update does not change the partition table  
     ([partitions\_htb.csv](partitions_htb.csv): Arduino's 8 MB layout without the core-dump  
-    partition). Flash over USB once to change it. The saved config is kept, because NVS does not move.
+    partition; 4 MB boards use [partitions\_htb\_4mb.csv](partitions_htb_4mb.csv)). Flash over USB once to change it. The saved config is kept, because NVS does not move.
 *   The **diag** build prints crash details on its USB port. The normal build keeps no crash  
     dump, so that a crash restarts as fast as possible.
 
 ## First-time setup
 
-1.  Fit the **Wi-Fi antenna** to the XIAO's U.FL connector. The board has no antenna of its own, and without one the AP is not visible even close by.  
+1.  **XIAO only:** fit the **Wi-Fi antenna** to the XIAO's U.FL connector. The board has no antenna of its own, and without one the AP is not visible even close by. (The SuperMini and QT Py have on-board antennas.)  
     Flash the firmware, wire it up, and power from the FC. **Props off.**
 2.  Join the Wi-Fi network `**HTBridge-XXXX**` (password `**htbridge**`). The  
     setup page should open by itself. If not, browse to **http://192.168.4.1**.
@@ -120,14 +203,15 @@ pio test -e native                  # host unit tests
 
 ## Flight controller settings
 
-All three need a **full-duplex** CRSF UART (TX and RX wires) on the UART wired to D8/D9,
-not inverted, not half-duplex. HT-Bridge passes every frame type through byte-for-byte, so
-telemetry (including ArduPilot passthrough telemetry), Lua and MSP work as without it. Map the
+All three need a **full-duplex** CRSF UART (TX and RX wires) on the UART wired to the bridge's FC pins  
+(XIAO D8/D9),  
+not inverted, not half-duplex. HT-Bridge passes every frame type through byte-for-byte, so  
+telemetry (including ArduPilot passthrough telemetry), Lua and MSP work as without it. Map the  
 HT target channels to your gimbal or camera servos (or modes) as usual.
 
-**The arm channel matters.** HT-Bridge uses it to turn Wi-Fi off and to refuse Save, firmware
-update and reboot while armed (a flash write briefly pauses the RC path). If you arm with a
-**stick gesture** instead of a switch, HT-Bridge cannot see that you are armed: use a switch,
+**The arm channel matters.** HT-Bridge uses it to turn Wi-Fi off and to refuse Save, firmware  
+update and reboot while armed (a flash write briefly pauses the RC path). If you arm with a  
+**stick gesture** instead of a switch, HT-Bridge cannot see that you are armed: use a switch,  
 or the flight-mode hint below.
 
 ### Betaflight
@@ -146,16 +230,16 @@ or the flight-mode hint below.
 ### ArduPilot
 
 *   `SERIALx_PROTOCOL = 23` (RCIN) on the UART, `RSSI_TYPE = 3`.
-*   **Set RC_OPTIONS bit 13** (use 420 kbaud for ELRS). Without it ArduPilot runs CRSF at
+*   **Set RC\_OPTIONS bit 13** (use 420 kbaud for ELRS). Without it ArduPilot runs CRSF at  
     416 kbaud, about 0.8 % off HT-Bridge's 420 kbaud.
-*   **Arming:** ArduPilot often arms with the rudder stick, which HT-Bridge cannot see. Use an
-    arm switch (`RCx_OPTION = 153`, Arm/Disarm) on HT-Bridge's arm channel, or enable the
-    RC_OPTIONS option *"annotate CRSF flight mode with * on disarm"* and turn on HT-Bridge's
-    flight-mode hint. Without that option ArduPilot's flight-mode string looks the same armed
+*   **Arming:** ArduPilot often arms with the rudder stick, which HT-Bridge cannot see. Use an  
+    arm switch (`RCx_OPTION = 153`, Arm/Disarm) on HT-Bridge's arm channel, or enable the  
+    RC\_OPTIONS option \*"annotate CRSF flight mode with \* on disarm"\* and turn on HT-Bridge's  
+    flight-mode hint. Without that option ArduPilot's flight-mode string looks the same armed  
     and disarmed, and the hint stays inactive.
-*   ArduPilot accepts a baud change if the radio side proposes one (CRSFv3). ELRS does not
-    propose one; if the UI ever shows *CRSF baud negotiation detected*, the link will break.
-*   ArduPilot's own note: rebooting the autopilot over MAVLink can lose the CRSF receiver until
+*   ArduPilot accepts a baud change if the radio side proposes one (CRSFv3). ELRS does not  
+    propose one; if the UI ever shows _CRSF baud negotiation detected_, the link will break.
+*   ArduPilot's own note: rebooting the autopilot over MAVLink can lose the CRSF receiver until  
     the receiver is power-cycled.
 
 ## ELRS receiver settings
@@ -199,7 +283,7 @@ channel (your radio uses it), and notes CH14–16 as above.
     valid frames for 0.3 s, it tries the other speed. It uses the SBUS values only after 3 valid  
     frames in a row. The detected speed and frame rate are on the **Live** page (SBUS card).  
     Fast SBUS halves the time a frame takes on the wire (3 ms → 1.5 ms).
-*   **SBUS lost → centre:** SBUS stops, a frame flagged *failsafe*, or frames flagged *frame lost*  
+*   **SBUS lost → centre:** SBUS stops, a frame flagged _failsafe_, or frames flagged _frame lost_  
     (old values repeated, e.g. goggles off) for longer than the SBUS timeout (100 ms): each axis  
     holds its last value for the SBUS hold time (0.5 s), then ramps to its park position, i.e. the  
     output centre plus the park offset (0 by default).
@@ -218,7 +302,7 @@ channel (your radio uses it), and notes CH14–16 as above.
     **input min/max**, and follow again once pitch is 10 µs back inside. Set pitch input min/max  
     to just before the flip starts; with the default limits (988–2012) it never triggers. The  
     pitch input range also sets how far you move your head for full pitch output. The yaw/roll  
-    cards show *FROZEN* meanwhile. A recenter pressed while frozen is applied after release.
+    cards show _FROZEN_ meanwhile. A recenter pressed while frozen is applied after release.
 
 ## Receiver flashing mode (ESP32 USB emulates Betaflight passthrough)
 
@@ -281,8 +365,9 @@ selftest fault|stall|wdt|panic  (bench tests of the fail-silent path; refused wh
     (Save, OTA, PHY calibration on the first Wi-Fi start) briefly parks the  
     bridge core, which causes a short RC gap. That is why all of these happen only  
     while disarmed. Measure the gap on your bench (BENCH\_TEST §8).
-*   At power-up the ESP32-S3 ROM prints its boot banner on GPIO43 (D6), towards  
-    the receiver's RX pad, for a few milliseconds before HT-Bridge takes over the pin.
+*   XIAO only: at power-up the ESP32-S3 ROM prints its boot banner on GPIO43 (D6), towards  
+    the receiver's RX pad, for a few milliseconds before HT-Bridge takes over the pin.  
+    The SuperMini and QT Py pin maps do not use GPIO43.
 *   A core-0 supervisor restarts the device, with the FC output silenced, if the bridge loop stalls for more than 50 ms.  
     Any detected fault does the same. The bridge loop also feeds the chip's RTC hardware watchdog, so it is reset  
     even if core 0 is dead. See [Fault handling](#fault-handling-fail-silent). The brownout detector is enabled.

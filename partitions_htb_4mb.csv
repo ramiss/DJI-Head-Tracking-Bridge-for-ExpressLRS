@@ -1,0 +1,9 @@
+# HT-Bridge partition table for 4 MB flash boards (ESP32-S3 SuperMini,
+# QT Py ESP32-S3 N4R2). Same nvs/otadata addresses as the 8 MB table, two
+# 1.875 MB OTA slots (firmware is ~1.1 MB), no coredump, no filesystem
+# (the web UI is embedded in the firmware). 0x3D0000-0x3FFFFF stays unused.
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x1E0000,
+app1,     app,  ota_1,   0x1F0000,0x1E0000,

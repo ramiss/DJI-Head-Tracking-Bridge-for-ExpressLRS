@@ -1,4 +1,6 @@
-// Seeed XIAO ESP32-S3 pin map for HT-Bridge.
+// Default pin map for HT-Bridge: Seeed XIAO ESP32-S3. Other boards
+// (ESP32-S3 SuperMini, Adafruit QT Py ESP32-S3) override these with -D flags
+// in their platformio.ini env.
 //
 // Verified against the Arduino-ESP32 3.3.7 variant
 // variants/XIAO_ESP32S3/pins_arduino.h:
@@ -40,6 +42,14 @@
 // --- Misc -----------------------------------------------------------------
 #ifndef PIN_LED
 #define PIN_LED 21          // user LED, active low
+#endif
+// HTB_LED_RGB=1: PIN_LED drives an addressable RGB LED (WS2812) instead of a
+// plain active-low LED. Optional PIN_LED_POWER is driven high at start.
+#ifndef HTB_LED_RGB
+#define HTB_LED_RGB 0
+#endif
+#ifndef HTB_LED_BRIGHTNESS
+#define HTB_LED_BRIGHTNESS 40   // 0..255, RGB LED only
 #endif
 #ifndef PIN_BOOT_BUTTON
 #define PIN_BOOT_BUTTON 0   // BOOT button, active low (strapping pin)

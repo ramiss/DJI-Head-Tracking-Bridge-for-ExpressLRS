@@ -46,12 +46,32 @@ static void updateLed(uint32_t now) {
         on = (now / 500) & 1;
     else
         on = ph < 60;
+#if HTB_LED_RGB
+    // Addressable RGB LED (WS2812): colour shows the mode, the blink pattern is
+    // the same as the plain LED. Written only on change (RMT transfer).
+    uint32_t rgb = !on ? 0 : s.passthrough ? 0x0000FF : s.safe_mode ? 0xFF0000 : 0x00FF00;
+    static uint32_t last = 0xFFFFFFFF;
+    if (rgb != last) {
+        last = rgb;
+        rgbLedWrite(PIN_LED, ((rgb >> 16) & 0xFF) * HTB_LED_BRIGHTNESS / 255,
+                    ((rgb >> 8) & 0xFF) * HTB_LED_BRIGHTNESS / 255, (rgb & 0xFF) * HTB_LED_BRIGHTNESS / 255);
+    }
+#else
     digitalWrite(PIN_LED, on ? LOW : HIGH);
+#endif
 }
 
 static void systemTask(void*) {
+#ifdef PIN_LED_POWER
+    pinMode(PIN_LED_POWER, OUTPUT);  // RGB LED supply switch (QT Py: GPIO38)
+    digitalWrite(PIN_LED_POWER, HIGH);
+#endif
+#if HTB_LED_RGB
+    rgbLedWrite(PIN_LED, 0, 0, 0);
+#else
     pinMode(PIN_LED, OUTPUT);
     digitalWrite(PIN_LED, HIGH);
+#endif
     DIAG("system task on core %d", xPortGetCoreID());
     usb::begin();
     DIAG("usb begun");
