@@ -1,6 +1,9 @@
 """Draws docs/img/wiring_xiao.png: HT-Bridge wiring for the Seeed XIAO ESP32-S3.
 
-Usage: python tools/draw_wiring.py <seeed_xiao_pinout.png> <fc_wiring_diagram.png> <receiver.png>
+Usage: python tools/draw_wiring.py <seeed_xiao_pinout.png> <fc_wiring_diagram.png> <receiver.png> [--bare]
+
+--bare writes docs/img/wiring_xiao_components.png instead: the same layout and
+size with the components only (no wires, wire labels or wiring notes).
 
 The pictures are cropped from those source images: the Seeed XIAO ESP32-S3
 pinout, a flight-controller wiring diagram that shows a DJI O4 Air Unit Pro,
@@ -12,7 +15,9 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 XIAO_SRC, FC_SRC, RX_SRC = sys.argv[1], sys.argv[2], sys.argv[3]
-OUT = os.path.join(os.path.dirname(__file__), "..", "docs", "img", "wiring_xiao.png")
+BARE = "--bare" in sys.argv[4:]
+OUT = os.path.join(os.path.dirname(__file__), "..", "docs", "img",
+                   "wiring_xiao_components.png" if BARE else "wiring_xiao.png")
 
 W, H = 2260, 1640
 img = Image.new("RGB", (W, H), "white")
@@ -70,6 +75,8 @@ f_pill_s = ImageFont.truetype(FONT, 20)
 def wire(pts, color, label=None, at=None, thin=False):
     """thin: a wire that bypasses the bridge (drawn lighter, so the path
     through the bridge stands out)."""
+    if BARE:
+        return
     w = 4 if thin else LW
     # White casing: where wires cross, the later one is seen passing over.
     d.line(pts, fill="white", width=w + 6, joint="curve")
@@ -169,7 +176,7 @@ for k, (x, y, col, lab, pad, sub) in enumerate(o4w):
 xs = L_D1 - 60
 wire([(cxs[4], ctop), (cxs[4], 270), (xs, 270), (xs, ly(1)), (L_D1, ly(1))], C_SBUS, "SBUS",
      ((cxs[4] + xs) / 2, 270))
-for x, col in zip(cxs, [C_10V, C_GND, C_TX, C_RX, C_SBUS]):
+for x, col in zip(cxs, [C_10V, C_GND, C_TX, C_RX, C_SBUS] if not BARE else []):
     d.line([(x, ctop), (x, ctop + 14)], fill=col, width=4 if col != C_SBUS else LW)
 
 # ---- Receiver (crop of the SpeedyBee Nano 2.4G product photo), bottom left --
@@ -242,7 +249,7 @@ notes = [
     "The O4's SBUS wire goes to the bridge (D1). Its power and DisplayPort wires stay on the FC.",
     "FC UART for the bridge: serial RX, CRSF, full duplex, not inverted. Fit the Wi-Fi antenna to the XIAO's U.FL.",
 ]
-for k, t in enumerate(notes):
+for k, t in enumerate(notes if not BARE else []):
     d.text((80, 1470 + k * 34), t, font=f_note, fill=(70, 70, 70))
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
