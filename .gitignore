@@ -4,3 +4,6 @@ include/web_index_gz.h
 __pycache__/
 *.pyc
 soak_log.txt
+flasher/build/
+flasher/dist/
+release/
