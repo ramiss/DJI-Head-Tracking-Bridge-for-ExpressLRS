@@ -1,6 +1,7 @@
 .pio/
 .vscode/
 include/web_index_gz.h
+include/fw_version_gen.h
 __pycache__/
 *.pyc
 soak_log.txt

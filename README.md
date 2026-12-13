@@ -136,7 +136,12 @@ for yours: `qtpy_s3` or `qtpy_s3_n4r2`.
 
 ## Build and flash
 
-Requirements: [PlatformIO](https://platformio.org/) Core.
+**Without building:** download **HT-Bridge-Flasher.exe** from the
+[latest release](https://github.com/ramiss/DJI-Head-Tracking-Bridge-for-ExpressLRS/releases/latest),
+plug the bridge in over USB (disarmed), pick your board and a release, and press **Flash**.
+See [flasher/README.md](flasher/README.md).
+
+**Building it yourself** needs [PlatformIO](https://platformio.org/) Core.
 
 ```plaintext
 pio run -e xiao_s3                  # build
@@ -170,6 +175,12 @@ For another board, replace `xiao_s3` with its build target (see [Wiring](#wiring
     An OTA update does not change the partition table  
     ([partitions\_htb.csv](partitions_htb.csv): Arduino's 8 MB layout without the core-dump  
     partition; 4 MB boards use [partitions\_htb\_4mb.csv](partitions_htb_4mb.csv)). Flash over USB once to change it. The saved config is kept, because NVS does not move.
+*   **Releases** are built by GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml))  
+    when a `v*.*.*` tag is pushed: all four boards, `flash-manifest.json` and the flasher `.exe`.  
+    Use the PlatformIO tasks **Publish Release** / **Publish Pre-release** (`pio run -t publish_release`),  
+    which check the tree is clean, push the branch, suggest the next version, tag and push.  
+    The firmware version shown in the web UI and CLI comes from the tag (`git describe` for local builds).  
+    Other tasks: **Build Flasher (.exe)** and **Run Flasher (from source)**.
 *   The **diag** build prints crash details on its USB port. The normal build keeps no crash  
     dump, so that a crash restarts as fast as possible.
 
@@ -468,7 +479,10 @@ src/diag/     seqlock snapshot, latency histogram, status JSON, supervisor, faul
 web/          single-file web UI
 test/         host unit tests (pio test -e native)
 docs/         PASSTHROUGH.md, BENCH_TEST.md, SOAK_TEST.md
-tools/        embed_web.py (UI build step), soak_test.py (PC reliability test rig)
+tools/        embed_web.py (UI build step), pio_tasks.py (version + PlatformIO tasks),
+              publish_release.py, make_release.py (release assets), soak_test.py (PC reliability test rig)
+flasher/      HT-Bridge Flasher desktop app (PySide6 + esptool)
+.github/      release workflow (tag -> firmware + flasher release), flasher CI build
 ```
 
 ### Architecture in one paragraph

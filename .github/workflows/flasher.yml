@@ -1,0 +1,51 @@
+name: Flasher
+
+# Builds HT-Bridge-Flasher.exe as a CI artifact (Actions run -> Artifacts) when
+# the flasher changes, for testing before a release. Releases build their own
+# copy in release.yml and attach it, so this workflow never publishes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'flasher/**'
+      - '.github/workflows/flasher.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'flasher/**'
+      - '.github/workflows/flasher.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: flasher
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: flasher/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build executable
+        run: pyinstaller --noconfirm flasher.spec
+
+      - name: Upload CI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HT-Bridge-Flasher
+          path: flasher/dist/HT-Bridge-Flasher.exe
+          retention-days: 30

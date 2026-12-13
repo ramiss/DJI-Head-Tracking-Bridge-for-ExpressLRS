@@ -42,30 +42,49 @@ pip install -r requirements.txt
 python run.py
 ```
 
+Or use the PlatformIO task **Run Flasher (from source)** (`pio run -t run_flasher`).
+
 ## Build the Windows exe
 
+PlatformIO task **Build Flasher (.exe)** (`pio run -t build_flasher`), or by hand:
+
 ```
-pip install -r requirements.txt pyinstaller pillow
-pyinstaller flasher.spec
+cd flasher
+pip install -r requirements.txt pyinstaller
+pyinstaller --noconfirm flasher.spec
 ```
 
-The single-file exe is written to `dist/HT-Bridge-Flasher.exe`.
+The single-file exe is written to `flasher/dist/HT-Bridge-Flasher.exe`. The tasks use a
+Python from PATH (not PlatformIO's own); set `FLASHER_PYTHON` to pick a different one.
+
+CI builds it too: [.github/workflows/flasher.yml](../.github/workflows/flasher.yml) on
+every push that touches `flasher/` (download it from the run's Artifacts), and the
+release workflow attaches it to every firmware release.
 
 The product image and icon are generated from the XIAO ESP32-S3 pinout image by
-`tools/make_assets.py <pinout.png>`; the results are committed in `flasher/assets/`.
+`tools/make_assets.py <pinout.png>` (needs Pillow); the results are committed in
+`flasher/assets/`.
 
 ## Publishing a release the flasher can use
 
-From the repository root, after building every board:
+Run the PlatformIO task **Publish Release** (or **Publish Pre-release**). It tags the
+commit and pushes the tag; [.github/workflows/release.yml](../.github/workflows/release.yml)
+then builds all four boards and the flasher and publishes the release with:
+
+*   `HT-Bridge-<env>-{bootloader,partitions,firmware}.bin` for each board
+*   `flash-manifest.json`
+*   `HT-Bridge-Flasher.exe` (the release notes link to it)
+
+The same staging runs locally, for testing a manifest without publishing:
 
 ```
 pio run -e xiao_s3 -e supermini_s3 -e qtpy_s3 -e qtpy_s3_n4r2
 python tools/make_release.py
 ```
 
-This writes `release/` with `HT-Bridge-<env>-{bootloader,partitions,firmware}.bin` and
-`flash-manifest.json`. Upload every file in that folder as assets of a GitHub release.
-Envs that haven't been built are skipped (and left out of the manifest).
+This writes `release/` (gitignored). Envs that haven't been built are skipped. It fails if
+a partition the flasher relies on has moved (nvs 0x9000, otadata 0xE000, app0 0x10000)
+or a firmware image is bigger than its app slot.
 
 Manifest format (schema 1):
 

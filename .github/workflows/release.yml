@@ -1,0 +1,188 @@
+name: Release
+
+# Triggers:
+#   - Push a tag matching v*.*.* (e.g. v1.2.0)       -> builds + publishes a release
+#   - workflow_dispatch (Actions tab, manual)       -> builds without publishing,
+#                                                      for smoke-testing CI changes
+#
+# How to ship a version (or run the PlatformIO task "Publish Release"):
+#   1. Commit, push to main.
+#   2. git tag v1.2.0 && git push origin v1.2.0
+#   3. In ~10 minutes the release carries, for every board:
+#        HT-Bridge-<board>-{bootloader,partitions,firmware}.bin
+#      plus flash-manifest.json (read by the flasher) and HT-Bridge-Flasher.exe.
+#   Tags with a `-` after the version (v1.2.0-beta.1) are flagged Pre-release.
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # action-gh-release creates the release
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Full history + tags so tools/pio_tasks.py's `git describe` works on
+          # manual runs (tag pushes set GITHUB_REF_NAME instead).
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache PlatformIO + pip
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: |
+          set -x
+          python -m pip install --upgrade pip
+          # Pinned: pioarduino 55.03.37 (platformio.ini) is the last release that
+          # runs on Core 6.1; 55.03.38+ needs Core >= 6.2. Bump both together.
+          pip install "platformio>=6.1.19,<6.2"
+          pio --version
+
+      - name: Determine version
+        id: version
+        run: |
+          # For release names and the manifest. The firmware's HTB_FW_VERSION is
+          # injected by tools/pio_tasks.py, which reads GITHUB_REF_NAME itself.
+          REF_NAME="${GITHUB_REF_NAME:-manual}"
+          if [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            VERSION="${REF_NAME#v}"
+          else
+            VERSION="0.0.0-${GITHUB_SHA::7}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$REF_NAME"     >> "$GITHUB_OUTPUT"
+          echo "Building version $VERSION (ref $REF_NAME)"
+
+      - name: Host unit tests
+        run: pio test -e native
+
+      - name: Build firmware (all boards)
+        run: |
+          set -x
+          pio run -e xiao_s3 -e supermini_s3 -e qtpy_s3 -e qtpy_s3_n4r2
+
+      - name: Stage release assets
+        run: |
+          set -x
+          # Fails the job if a board is missing, a partition the flasher relies on
+          # (nvs 0x9000, otadata 0xE000, app0 0x10000) has moved, or a firmware
+          # image is bigger than its app slot.
+          python tools/make_release.py --require-all \
+            --version "${{ steps.version.outputs.version }}" --out release-assets
+          ls -la release-assets/
+          cat release-assets/flash-manifest.json
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "===== build dir tree ====="
+          find .pio/build -maxdepth 2 -type f -name '*.bin' -printf '%p (%s bytes)\n' 2>/dev/null | sort
+          echo "===== generated version header ====="
+          cat include/fw_version_gen.h 2>/dev/null || echo "(missing)"
+
+      - name: Upload firmware artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HT-Bridge-firmware-${{ steps.version.outputs.version }}
+          path: release-assets/
+          retention-days: 30
+          if-no-files-found: warn
+
+  flasher:
+    runs-on: windows-latest
+    needs: firmware   # only for the version number
+    defaults:
+      run:
+        shell: bash
+        working-directory: flasher
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: flasher/requirements.txt
+
+      - name: Stamp flasher version
+        run: |
+          sed -i 's/^__version__ = .*/__version__ = "${{ needs.firmware.outputs.version }}"/' flasher/__init__.py
+          cat flasher/__init__.py
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build executable
+        run: pyinstaller --noconfirm flasher.spec
+
+      - name: Upload flasher artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HT-Bridge-Flasher
+          path: flasher/dist/HT-Bridge-Flasher.exe
+          retention-days: 30
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [firmware, flasher]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List assets
+        run: ls -la dist/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.firmware.outputs.tag }}
+          name: HT-Bridge ${{ needs.firmware.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          # `body` sits above the generated notes. The flasher link points at
+          # this release's own copy, so it works for pre-releases too.
+          body: |
+            ## 🛠️ Flash or update your HT-Bridge
+
+            Download the **[HT-Bridge Flasher (Windows)](https://github.com/${{ github.repository }}/releases/download/${{ needs.firmware.outputs.tag }}/HT-Bridge-Flasher.exe)**:
+            a portable app that flashes any release straight from GitHub. Plug the
+            bridge in over USB (disarmed), pick your board and this release, and press
+            **Flash**. Use **Recovery** for a blank or bricked board.
+
+            Already running HT-Bridge? You can also update over Wi-Fi: **Firmware** tab
+            → upload `HT-Bridge-<board>-firmware.bin` for your board
+            (`xiao_s3`, `supermini_s3`, `qtpy_s3` or `qtpy_s3_n4r2`).
+
+            ---
+          prerelease: ${{ contains(needs.firmware.outputs.tag, '-') }}
+          files: |
+            dist/*.bin
+            dist/flash-manifest.json
+            dist/HT-Bridge-Flasher.exe
