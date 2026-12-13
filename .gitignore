@@ -1,5 +1,6 @@
 .pio/
-.vscode/
+.vscode/*
+!.vscode/tasks.json
 include/web_index_gz.h
 include/fw_version_gen.h
 __pycache__/
