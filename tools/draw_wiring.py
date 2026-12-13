@@ -115,7 +115,12 @@ R_D7 = right_tags(6, [("D7", G_DIG, 50), ("RX", G_UART, 44), ("GPIO44", G_GPIO, 
 
 # ---- Layout: inputs (left) -> HT-Bridge (centre) -> flight controller (right) --
 GREY = (110, 116, 126)
-FCX0, FCX1, FCY0, FCY1 = 1900, 2230, 80, 1440
+# Compact FC: the bridge's wires go straight in; the O4 pads stack above them
+# and the receiver power pads below, at a fixed pitch.
+PS = 38
+O4_PADS = [ry(0) - PS * k for k in (4, 3, 2, 1)]  # 10V, GND, RX, TX
+RXP_PADS = [ry(5) + PS, ry(5) + 2 * PS]           # GND, 5V (receiver)
+FCX0, FCX1, FCY0, FCY1 = 1740, 2240, O4_PADS[0] - 50, RXP_PADS[1] + 50
 COL_IN, COL_HT, COL_FC = 300, BX + (cx1 - cx0) * s / 2, (FCX0 + FCX1) / 2
 
 # Stage header with arrows.
@@ -123,8 +128,10 @@ f_stage = ImageFont.truetype(FONT, 30)
 
 # ---- FC (drawn) -------------------------------------------------------------
 d.rounded_rectangle((FCX0, FCY0, FCX1, FCY1), radius=28, fill=(32, 34, 38))
-d.text((COL_FC, 1010), "FLIGHT", font=f_title, fill="white", anchor="mm")
-d.text((COL_FC, 1052), "CONTROLLER", font=f_title, fill="white", anchor="mm")
+d.text((COL_FC, (ry(1) + ry(4)) / 2 - 34), "FLIGHT", font=f_title, fill="white", anchor="mm")
+d.text((COL_FC, (ry(1) + ry(4)) / 2 + 8), "CONTROLLER", font=f_title, fill="white", anchor="mm")
+d.text((COL_FC, (ry(1) + ry(4)) / 2 + 52), "UART n: CRSF, full duplex", font=f_note, fill=(160, 166, 176),
+       anchor="mm")
 
 
 def fc_pad(y, text, sub=None):
@@ -154,9 +161,10 @@ o4w = [(cxs[0], 110, C_10V, "10V", "10V / VBAT", None),
        (cxs[1], 150, C_GND, "GND", "GND", None),
        (cxs[2], 190, C_TX, "TX", "RX", "UART m (DisplayPort)"),
        (cxs[3], 230, C_RX, "RX", "TX", "UART m (DisplayPort)")]
-for x, y, col, lab, pad, sub in o4w:
-    wire([(x, ctop), (x, y), (FCX0, y)], col, lab, (1640, y), thin=True)
-    fc_pad(y, pad, sub)
+for k, (x, y, col, lab, pad, sub) in enumerate(o4w):
+    xj = FCX0 - 30 - 18 * k  # the upper wire steps down further right: no crossings
+    wire([(x, ctop), (x, y), (xj, y), (xj, O4_PADS[k]), (FCX0, O4_PADS[k])], col, lab, (1500, y), thin=True)
+    fc_pad(O4_PADS[k], pad, sub)
 # SBUS -> D1: head tracking into the bridge.
 xs = L_D1 - 60
 wire([(cxs[4], ctop), (cxs[4], 270), (xs, 270), (xs, ly(1)), (L_D1, ly(1))], C_SBUS, "SBUS",
@@ -190,21 +198,23 @@ wire([(pad_x[1], PAD_Y), (pad_x[1], Y_TX), (xw_tx, Y_TX), (xw_tx, y_under), (xT,
       (R_D7, ry(6))], C_TX, "TX", ((xw_tx + 900) / 2, y_under))
 # Receiver power: straight to the FC along the bottom (unchanged wiring).
 Y_G, Y_5 = PAD_Y + 55, PAD_Y + 95
-wire([(pad_x[3], PAD_Y), (pad_x[3], Y_G), (FCX0, Y_G)], C_GND, "GND", (1640, Y_G), thin=True)
-wire([(pad_x[2], PAD_Y), (pad_x[2], Y_5), (FCX0, Y_5)], C_5V, "5V", (1640, Y_5), thin=True)
-fc_pad(Y_G, "GND", "receiver")
-fc_pad(Y_5, "5V", "receiver")
+# The lower wire steps up further right: no crossings.
+wire([(pad_x[3], PAD_Y), (pad_x[3], Y_G), (FCX0 - 48, Y_G), (FCX0 - 48, RXP_PADS[0]), (FCX0, RXP_PADS[0])],
+     C_GND, "GND", (1500, Y_G), thin=True)
+wire([(pad_x[2], PAD_Y), (pad_x[2], Y_5), (FCX0 - 30, Y_5), (FCX0 - 30, RXP_PADS[1]), (FCX0, RXP_PADS[1])],
+     C_5V, "5V", (1500, Y_5), thin=True)
+fc_pad(RXP_PADS[0], "GND", "receiver")
+fc_pad(RXP_PADS[1], "5V", "receiver")
 
 # ---- Bridge <-> FC: CRSF UART and the bridge's power -------------------------
-wire([(R_5V, ry(0)), (FCX0, ry(0))], C_5V, "5V", (1700, ry(0)))
-wire([(R_GND, ry(1)), (FCX0, ry(1))], C_GND, "GND", (1700, ry(1)))
-wire([(R_D9, ry(4)), (FCX0, ry(4))], C_TX, "TX", (1700, ry(4)))
-wire([(R_D8, ry(5)), (FCX0, ry(5))], C_RX, "RX", (1700, ry(5)))
+wire([(R_5V, ry(0)), (FCX0, ry(0))], C_5V, "5V", (1660, ry(0)))
+wire([(R_GND, ry(1)), (FCX0, ry(1))], C_GND, "GND", (1660, ry(1)))
+wire([(R_D9, ry(4)), (FCX0, ry(4))], C_TX, "TX", (1660, ry(4)))
+wire([(R_D8, ry(5)), (FCX0, ry(5))], C_RX, "RX", (1660, ry(5)))
 fc_pad(ry(0), "5V")
 fc_pad(ry(1), "GND")
 fc_pad(ry(4), "TX", "UART n")
 fc_pad(ry(5), "RX", "UART n")
-d.text((FCX0 + 28, ry(5) + 40), "CRSF, full duplex", font=f_note, fill=(160, 166, 176), anchor="lm")
 
 # ---- Captions and stage header ----------------------------------------------
 d.text((COL_IN, O4Y + 497 * os_ + 22), "DJI O4 Air Unit", font=f_fc, fill=(60, 60, 60), anchor="mm")
