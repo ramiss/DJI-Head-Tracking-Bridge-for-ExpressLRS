@@ -34,9 +34,8 @@ using namespace htmath;
 
 HTB_IRAM bool switchActive(const SwitchCfg& s, const uint16_t rc_raw[16]) {
     if (s.ch < 1 || s.ch > 16) return false;
-    float us = crsf::rawToUs(rc_raw[s.ch - 1]);
-    bool above = us > (float)s.threshold_us;
-    return above != s.invert;
+    float us = clampf(crsf::rawToUs(rc_raw[s.ch - 1]), (float)kSwitchRangeMin, (float)kSwitchRangeMax);
+    return us >= (float)s.min_us && us <= (float)s.max_us;
 }
 
 HTB_IRAM void HtProcessor::onSbusFrame(const SbusFrame& f, uint32_t now_us) {
@@ -172,28 +171,35 @@ HTB_IRAM void HtProcessor::update(uint32_t now_us) {
         const AxisCfg& a = c.axis[i];
         AxisRt& r = ax_[i];
 
-        bool parked = !c.ht_enabled || !a.enabled || disable_active_ || sbus_parked || !r.live_valid;
-        float target = parked ? 1.0f : 0.0f;
-        if (r.blend < target) {
-            r.blend += step;
-            if (r.blend > target) r.blend = target;
-        } else if (r.blend > target) {
-            r.blend -= step;
-            if (r.blend < target) r.blend = target;
-        }
+        bool parked = !c.ht_enabled || !a.enabled || sbus_parked || !r.live_valid;
+        // Lock center only applies to an axis that is otherwise active.
+        bool locked = disable_active_ && c.ht_enabled && a.enabled;
+        auto ramp = [step](float& b, float target) {
+            if (b < target) {
+                b += step;
+                if (b > target) b = target;
+            } else if (b > target) {
+                b -= step;
+                if (b < target) b = target;
+            }
+        };
+        ramp(r.blend, parked ? 1.0f : 0.0f);
+        ramp(r.lock_blend, locked ? 1.0f : 0.0f);
 
         float park = clampf((float)a.out_center + (float)a.park_offset, a.out_min, a.out_max);
         float live = r.live_valid ? r.live_us : park;
-        r.out_us = live * (1.0f - r.blend) + park * r.blend;
+        float normal = live * (1.0f - r.blend) + park * r.blend;
+        float lock = clampf(kLockCenterUs + (float)c.lock_offset[i], a.out_min, a.out_max);
+        r.out_us = normal * (1.0f - r.lock_blend) + lock * r.lock_blend;
 
         if (a.target_crsf_ch == 0)
             r.state = AXIS_STATE_NO_TARGET;
         else if (!c.ht_enabled || !a.enabled)
             r.state = AXIS_STATE_DISABLED;
+        else if (disable_active_)
+            r.state = AXIS_STATE_PARKED;  // lock center
         else if (lost)
             r.state = AXIS_STATE_SBUS_LOST;
-        else if (disable_active_)
-            r.state = AXIS_STATE_PARKED;
         else
             r.state = AXIS_STATE_LIVE;
     }
@@ -221,7 +227,9 @@ HTB_IRAM void HtProcessor::axisLive(int i, AxisLive& o) const {
     if (src < 1 || src > 16) src = 1;
     o.in_us = have_good_ ? (uint16_t)(crsf::rawToUs(sbus_raw_[src - 1]) + 0.5f) : 0;
     o.state = r.state;
-    o.blend_pct = (uint8_t)(r.blend * 100.0f + 0.5f);
+    // Share of the output not following the head (park and/or lock center).
+    const float away = 1.0f - (1.0f - r.blend) * (1.0f - r.lock_blend);
+    o.blend_pct = (uint8_t)(away * 100.0f + 0.5f);
     o.n_rc = r.n_rc;
     const EdgeHold::Diag& d = r.eh.diag();
     o.hold = r.hold;

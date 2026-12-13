@@ -28,7 +28,7 @@ struct DirStats {
 
 enum AxisState : uint8_t {
     AXIS_STATE_LIVE = 0,
-    AXIS_STATE_PARKED = 1,     // disable switch / ramping to park
+    AXIS_STATE_PARKED = 1,     // lock center switch active
     AXIS_STATE_SBUS_LOST = 2,  // holding or parked because SBUS is lost
     AXIS_STATE_DISABLED = 3,   // axis disabled or HT master off
     AXIS_STATE_NO_TARGET = 4,  // no CRSF target channel configured

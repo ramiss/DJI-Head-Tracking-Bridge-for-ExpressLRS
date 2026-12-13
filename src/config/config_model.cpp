@@ -67,9 +67,10 @@ Config defaultConfig() {
     c.axis[AXIS_YAW] = defaultAxis(15);
     c.axis[AXIS_ROLL] = defaultAxis(16);
 
-    c.sw_recenter = {0, 1700, false};
-    c.sw_disable = {0, 1700, false};
-    c.sw_arm = {5, 1500, false};
+    c.sw_recenter = {0, 1700, 2100};
+    c.sw_disable = {0, 1700, 2100};
+    c.sw_arm = {5, 1525, 2100};  // CH5 above centre
+    for (int i = 0; i < kNumAxes; i++) c.lock_offset[i] = 0;
     c.arm_use_fm_hint = false;
 
     c.wifi.ssid[0] = '\0';
@@ -112,8 +113,9 @@ static void checkSwitch(ValidationResult& r, const char* name, const SwitchCfg& 
     char f[48];
     snprintf(f, sizeof(f), "switches.%s.ch", name);
     if (s.ch > kNumChannels) r.add(f, "channel must be 0 (none) or 1..16");
-    snprintf(f, sizeof(f), "switches.%s.threshold", name);
-    if (s.threshold_us < 900 || s.threshold_us > 2100) r.add(f, "threshold must be 900..2100 us");
+    snprintf(f, sizeof(f), "switches.%s.min", name);
+    if (s.min_us < kSwitchRangeMin || s.max_us > kSwitchRangeMax || s.min_us >= s.max_us)
+        r.add(f, "range must satisfy 900 <= min < max <= 2100 us");
 }
 
 // Fills the caller's result (3.4 KB): no second copy on the caller's stack.
@@ -135,6 +137,12 @@ void validateInto(const Config& c, ValidationResult& r) {
     checkSwitch(r, "recenter", c.sw_recenter);
     checkSwitch(r, "disable", c.sw_disable);
     checkSwitch(r, "arm", c.sw_arm);
+    for (int i = 0; i < kNumAxes; i++) {
+        if (c.lock_offset[i] < -500 || c.lock_offset[i] > 500) {
+            snprintf(f, sizeof(f), "switches.disable.offset.%s", kAxisNames[i]);
+            r.add(f, "lock offset must be -500..500 us");
+        }
+    }
 
     for (int i = 0; i < kNumAxes; i++) {
         const AxisCfg& a = c.axis[i];
@@ -165,7 +173,7 @@ void validateInto(const Config& c, ValidationResult& r) {
             r.add(f, "CH%u is a stick channel; enable 'allow stick channels' to use it", t);
         if (t == c.sw_arm.ch) r.add(f, "CH%u is the arm channel", t);
         if (t == c.sw_recenter.ch) r.add(f, "CH%u is the recenter switch channel", t);
-        if (t == c.sw_disable.ch) r.add(f, "CH%u is the disable switch channel", t);
+        if (t == c.sw_disable.ch) r.add(f, "CH%u is the lock center switch channel", t);
         for (int j = 0; j < i; j++) {
             if (c.axis[j].target_crsf_ch == t)
                 r.add(f, "CH%u is already the %s target", t, kAxisNames[j]);
@@ -227,8 +235,8 @@ static const char* modeName(BridgeMode m) {
 
 static void switchToJson(const SwitchCfg& s, JsonObject o) {
     o["ch"] = s.ch;
-    o["threshold"] = s.threshold_us;
-    o["invert"] = s.invert;
+    o["min"] = s.min_us;
+    o["max"] = s.max_us;
 }
 
 // Round floats to 3 decimals so JSON stays readable and round-trips stably.
@@ -271,7 +279,12 @@ void toJson(const Config& c, JsonObject o) {
 
     JsonObject sw = o["switches"].to<JsonObject>();
     switchToJson(c.sw_recenter, sw["recenter"].to<JsonObject>());
-    switchToJson(c.sw_disable, sw["disable"].to<JsonObject>());
+    {
+        JsonObject d = sw["disable"].to<JsonObject>();
+        switchToJson(c.sw_disable, d);
+        JsonObject off = d["offset"].to<JsonObject>();
+        for (int i = 0; i < kNumAxes; i++) off[kAxisNames[i]] = c.lock_offset[i];
+    }
     switchToJson(c.sw_arm, sw["arm"].to<JsonObject>());
     sw["arm_use_fm_hint"] = c.arm_use_fm_hint;
 
@@ -372,8 +385,8 @@ struct Merger {
         char p[32];
         snprintf(p, sizeof(p), "switches.%s", name);
         integer(o, p, "ch", s.ch, 0, 255);
-        integer(o, p, "threshold", s.threshold_us, 0, 65535);
-        boolean(o, p, "invert", s.invert);
+        integer(o, p, "min", s.min_us, 0, 65535);
+        integer(o, p, "max", s.max_us, 0, 65535);
     }
 };
 
@@ -442,6 +455,10 @@ void mergeJson(JsonVariantConst in, Config& c, ValidationResult& errs) {
     if (!sw.isNull()) {
         m.sw(sw, "recenter", c.sw_recenter);
         m.sw(sw, "disable", c.sw_disable);
+        JsonObjectConst off = sw["disable"]["offset"];
+        if (!off.isNull())
+            for (int i = 0; i < kNumAxes; i++)
+                m.integer(off, "switches.disable.offset", kAxisNames[i], c.lock_offset[i], -32768, 32767);
         m.sw(sw, "arm", c.sw_arm);
         m.boolean(sw, "switches", "arm_use_fm_hint", c.arm_use_fm_hint);
     }
@@ -467,6 +484,26 @@ static bool migrateStep(JsonDocument& doc, int from) {
         case 0:
             // Nothing to transform; v1 introduced the "schema" field only.
             return true;
+        case 1: {
+            // v2: switch threshold + invert -> Betaflight-style range.
+            // "value > t" -> [t+1, 2100]; inverted "value <= t" -> [900, t].
+            JsonObject sw = doc["switches"];
+            if (sw.isNull()) return true;
+            static const char* const kNames[] = {"recenter", "disable", "arm"};
+            for (const char* n : kNames) {
+                JsonObject s = sw[n];
+                if (s.isNull() || s["threshold"].isNull()) continue;
+                int t = s["threshold"] | 1500;
+                bool inv = s["invert"] | false;
+                if (s["min"].isNull() && s["max"].isNull()) {
+                    s["min"] = inv ? (int)kSwitchRangeMin : t + 1;
+                    s["max"] = inv ? t : (int)kSwitchRangeMax;
+                }
+                s.remove("threshold");
+                s.remove("invert");
+            }
+            return true;
+        }
         default:
             return false;
     }

@@ -170,7 +170,7 @@ static void test_recenter_and_clear() {
 
 static void test_recenter_switch_edge() {
     reset();
-    cfg.sw_recenter = {9, 1700, false};
+    cfg.sw_recenter = {9, 1700, 2100};
     SbusFrame f = sbusUs(1600, 1500, 1500);
     run(400, &f);
     uint16_t rc[16];
@@ -188,23 +188,34 @@ static void test_recenter_switch_edge() {
     TEST_ASSERT_TRUE(ht.recenterOffset(AXIS_PITCH) > 0.1f);
 }
 
-static void test_disable_switch_parks_with_offset() {
+static void test_lock_center_true_1500_plus_offset() {
     reset();
-    cfg.sw_disable = {10, 1700, false};
+    cfg.sw_disable = {10, 1700, 2100};
+    // None of these may move the lock position.
     cfg.axis[AXIS_YAW].park_offset = -100;
-    SbusFrame f = sbusUs(1500, 1800, 1500);
+    cfg.axis[AXIS_YAW].out_center = 1550;
+    cfg.axis[AXIS_PITCH].out_center = 1450;
+    cfg.lock_offset[AXIS_ROLL] = 40;
+    SbusFrame f = sbusUs(1600, 1800, 1500);
     run(400, &f);
+    ht.requestRecenter();  // recenter offset must not apply either
+    run(1, &f);
+    f = sbusUs(1700, 1800, 1500);
+    run(10, &f);
     uint16_t rc[16];
     for (auto& v : rc) v = 992;
     rc[9] = crsf::usToRaw(1900);
     ht.onRcFrame(rc);
     run(400, &f);
-    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1400.0f, ht.outUs(AXIS_YAW));
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1500.0f, ht.outUs(AXIS_PITCH));
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1500.0f, ht.outUs(AXIS_YAW));
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 1540.0f, ht.outUs(AXIS_ROLL));
     AxisLive al;
     ht.axisLive(AXIS_YAW, al);
     TEST_ASSERT_EQUAL(AXIS_STATE_PARKED, al.state);
-    // Park clamps to output limits.
-    cfg.axis[AXIS_YAW].park_offset = 500;
+    TEST_ASSERT_EQUAL(100, al.blend_pct);
+    // Lock position clamps to output limits.
+    cfg.lock_offset[AXIS_YAW] = 500;
     cfg.axis[AXIS_YAW].out_max = 1800;
     run(400, &f);
     TEST_ASSERT_FLOAT_WITHIN(0.5f, 1800.0f, ht.outUs(AXIS_YAW));
@@ -427,18 +438,54 @@ static void test_no_target_not_patched() {
 }
 
 // ---- switches ------------------------------------------------------------------
-static void test_switch_threshold_and_invert() {
+static void test_switch_range() {
     uint16_t rc[16];
     for (auto& v : rc) v = 992;
-    SwitchCfg s{5, 1500, false};
-    rc[4] = crsf::usToRaw(1501);
+    SwitchCfg s{5, 1300, 1700};
+    rc[4] = crsf::usToRaw(1500);
     TEST_ASSERT_TRUE(switchActive(s, rc));
-    rc[4] = crsf::usToRaw(1499);
+    rc[4] = crsf::usToRaw(1300);  // inclusive
+    TEST_ASSERT_TRUE(switchActive(s, rc));
+    rc[4] = crsf::usToRaw(1280);
     TEST_ASSERT_FALSE(switchActive(s, rc));
-    s.invert = true;
+    rc[4] = crsf::usToRaw(1720);
+    TEST_ASSERT_FALSE(switchActive(s, rc));
+    // Values beyond 900..2100 count as the range end (like Betaflight).
+    s = {5, 1700, 2100};
+    rc[4] = 1811;  // ~2115 us
+    TEST_ASSERT_TRUE(switchActive(s, rc));
+    s = {5, 900, 1300};
+    rc[4] = 172;  // ~988 us
+    TEST_ASSERT_TRUE(switchActive(s, rc));
+    rc[4] = 0;  // ~880 us
     TEST_ASSERT_TRUE(switchActive(s, rc));
     s.ch = 0;
     TEST_ASSERT_FALSE(switchActive(s, rc));
+}
+
+static void test_three_position_switch_shared_channel() {
+    reset();
+    cfg.sw_recenter = {9, 1700, 2100};
+    cfg.sw_disable = {9, 900, 1300};
+    SbusFrame f = sbusUs(1600, 1500, 1500);
+    run(400, &f);
+    uint16_t rc[16];
+    for (auto& v : rc) v = 992;
+    rc[8] = crsf::usToRaw(1500);  // middle: neither
+    ht.onRcFrame(rc);
+    run(1, &f);
+    TEST_ASSERT_FALSE(ht.disableActive());
+    TEST_ASSERT_FALSE(ht.recenterSwitchActive());
+    rc[8] = crsf::usToRaw(2000);  // up: recenter
+    ht.onRcFrame(rc);
+    run(1, &f);
+    TEST_ASSERT_TRUE(ht.recenterOffset(AXIS_PITCH) > 0.1f);
+    TEST_ASSERT_FALSE(ht.disableActive());
+    rc[8] = crsf::usToRaw(1000);  // down: lock center
+    ht.onRcFrame(rc);
+    run(1, &f);
+    TEST_ASSERT_TRUE(ht.disableActive());
+    TEST_ASSERT_FALSE(ht.recenterSwitchActive());
 }
 
 static void test_edge_detector() {
@@ -632,7 +679,7 @@ int main(int, char**) {
     RUN_TEST(test_asymmetric_input_limits);
     RUN_TEST(test_recenter_and_clear);
     RUN_TEST(test_recenter_switch_edge);
-    RUN_TEST(test_disable_switch_parks_with_offset);
+    RUN_TEST(test_lock_center_true_1500_plus_offset);
     RUN_TEST(test_sbus_timeout_hold_then_park);
     RUN_TEST(test_sbus_lost_survives_clock_wrap);
     RUN_TEST(test_neutral_pipeline_is_bit_exact);
@@ -645,7 +692,8 @@ int main(int, char**) {
     RUN_TEST(test_pitch_freeze_defers_recenter);
     RUN_TEST(test_patch_table_and_master_disable);
     RUN_TEST(test_no_target_not_patched);
-    RUN_TEST(test_switch_threshold_and_invert);
+    RUN_TEST(test_switch_range);
+    RUN_TEST(test_three_position_switch_shared_channel);
     RUN_TEST(test_edge_detector);
     RUN_TEST(test_flight_mode_hint);
     RUN_TEST(test_fm_hint_needs_a_disarm_marker_first);

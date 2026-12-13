@@ -53,7 +53,8 @@ goggles, a logic analyzer (≥ 8 MHz sample rate for 420 kbaud; ≥ 24 MHz for
 - [ ] Unplug SBUS: the value holds for `sbus_hold`, then ramps smoothly to the park position over `ramp_ms`. Reconnect: it ramps back to live.
 - [ ] Goggles off or O4 failsafe flag: same behaviour.
 - [ ] Recenter switch: a rising edge recentres. *Clear recenter* in the UI undoes it. The recentre does not survive a reboot.
-- [ ] Disable switch: all axes ramp to park (out_center + park_offset), and ramp back when released.
+- [ ] Lock Center switch: all axes ramp to 1500 µs + their lock offset (not out_center, park offset or recenter; check with a recenter applied and a non-1500 output centre), and ramp back to live when released. The Switches page shows the same µs values as the FC receives.
+- [ ] Switch ranges: each switch is active only while its channel is inside min–max (inclusive). Put Recenter and Lock Center on the two ends of one 3-position switch: the middle position activates neither.
 - [ ] Park offset moves the park position as configured and clamps at the output limits.
 - [ ] No step changes are visible in any of the above on the FC's receiver graph.
 

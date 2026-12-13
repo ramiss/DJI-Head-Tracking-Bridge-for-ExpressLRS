@@ -542,12 +542,18 @@ def main():
                 for ax in cfg["ht"]["axes"].values():
                     if ax["target_crsf_ch"]:
                         allowed.add(ax["target_crsf_ch"])
-            for name, sw in cfg["switches"].items():
+            def sw_values(sw):
+                # Betaflight-style range [min, max]: active = its middle, inactive = just outside.
+                lo, hi = sw["min"], sw["max"]
+                active = (lo + hi) // 2
+                inactive = lo - 100 if lo - 100 >= 900 else hi + 100
+                return active, inactive
+            # Arm last: when switches share a channel, the arm values win.
+            for name, sw in sorted(cfg["switches"].items(), key=lambda kv: kv[0] == "arm"):
                 if isinstance(sw, dict) and sw.get("ch"):
-                    inactive = sw["threshold"] + 300 if sw["invert"] else sw["threshold"] - 300
+                    active, inactive = sw_values(sw)
                     if name == "arm":
                         args.arm_ch = sw["ch"]
-                        active = sw["threshold"] - 300 if sw["invert"] else sw["threshold"] + 300
                         pinned_ch.pop(args.arm_ch, None)
                         pinned_ch[sw["ch"]] = active if args.armed else inactive
                         arm_us = (inactive, active)

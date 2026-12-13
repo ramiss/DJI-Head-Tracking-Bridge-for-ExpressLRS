@@ -39,7 +39,7 @@ Rates rates() {
 const char* axisStateName(uint8_t s) {
     switch (s) {
         case AXIS_STATE_LIVE: return "live";
-        case AXIS_STATE_PARKED: return "parked";
+        case AXIS_STATE_PARKED: return "locked";  // lock center switch
         case AXIS_STATE_SBUS_LOST: return "sbus-lost";
         case AXIS_STATE_DISABLED: return "disabled";
         default: return "no-target";

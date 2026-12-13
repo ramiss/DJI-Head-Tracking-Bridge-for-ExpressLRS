@@ -9,7 +9,7 @@
 
 namespace htb {
 
-constexpr int kConfigSchemaVersion = 1;
+constexpr int kConfigSchemaVersion = 2;  // v2: switches use channel ranges
 constexpr int kNumAxes = 3;
 constexpr int kNumChannels = 16;
 
@@ -23,10 +23,15 @@ extern const size_t kNumCrsfBauds;
 extern const float kTxPowersDbm[];
 extern const size_t kNumTxPowers;
 
+// Betaflight-style mode range: active while the channel is within
+// [min_us, max_us] (inclusive; the value is clamped to 900..2100 first).
+// Several switches may share one channel (e.g. a 3-position switch).
+constexpr uint16_t kSwitchRangeMin = 900;
+constexpr uint16_t kSwitchRangeMax = 2100;
 struct SwitchCfg {
-    uint8_t ch;            // 1..16, 0 = none
-    uint16_t threshold_us; // active when value > threshold (XOR invert)
-    bool invert;
+    uint8_t ch;       // 1..16, 0 = none
+    uint16_t min_us;  // 900..2100
+    uint16_t max_us;  // 900..2100, > min_us
 };
 
 struct AxisCfg {
@@ -73,8 +78,9 @@ struct Config {
 
     // Switches
     SwitchCfg sw_recenter;
-    SwitchCfg sw_disable;
+    SwitchCfg sw_disable;  // "Lock center": every axis ramps to 1500 + lock_offset
     SwitchCfg sw_arm;
+    int16_t lock_offset[kNumAxes];  // us, -500..500, added to 1500 while lock center is active
     bool arm_use_fm_hint;
 
     WifiCfg wifi;

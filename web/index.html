@@ -230,7 +230,7 @@ function rmPct(v){return Math.max(0,Math.min(100,(v-RM_LO)/(RM_HI-RM_LO)*100))+"
 function setRm(id,o){const r=$(`#rm_${id}`);if(!r)return;const q=s=>r.querySelector(s);
   q(".t").textContent=o.title;q(".v").textContent=o.value;r.classList.toggle("off",!!o.off);
   q(".bd").style.left=rmPct(o.min);q(".bd").style.width=`calc(${rmPct(o.max)} - ${rmPct(o.min)})`;
-  q(".lo").style.left=rmPct(o.min);q(".hi").style.left=rmPct(o.max);q(".ct").style.left=rmPct(o.ctr);
+  q(".lo").style.left=rmPct(o.min);q(".hi").style.left=rmPct(o.max);const ct=q(".ct");ct.style.display=o.ctr==null?"none":"";if(o.ctr!=null)ct.style.left=rmPct(o.ctr);
   const pk=q(".pk");pk.style.display=o.park==null?"none":"";if(o.park!=null)pk.style.left=rmPct(o.park);
   const gh=q(".gh");gh.style.display=o.ghost==null?"none":"";if(o.ghost!=null)gh.style.left=rmPct(o.ghost);
   const ps=q(".ps");ps.style.display=o.pos==null?"none":"";if(o.pos!=null)ps.style.left=rmPct(o.pos);}
@@ -260,18 +260,21 @@ function axisCard(a){
 }
 $("#axes").innerHTML=AX.map(axisCard).join("");
 
-function swCard(n,title,desc){
+function swCard(n,title,desc,extra){
   const k=`switches.${n}`;
   return `<div class="card"><h2>${title}</h2><p class="dim">${desc}</p>
   <div class="pills" style="margin-bottom:8px"><span class="pill" id="sw_${n}">-</span><span class="pill mono" id="swv_${n}">-</span></div>
   <div class="f"><label>Channel</label><select data-k="${k}.ch" data-num="1">${chOpts(true)}</select></div>
-  <div class="f"><label>Threshold (µs)</label><input type="number" min="900" max="2100" data-k="${k}.threshold"></div>
-  <div class="f"><label>Invert</label><input type="checkbox" data-k="${k}.invert"></div>
-  <div class="err" data-err="${k}.ch"></div></div>`;
+  <div class="f"><label>Range min / max (µs)</label><div class="row" style="flex-wrap:nowrap"><input type="number" min="900" max="2100" step="25" data-k="${k}.min"><input type="number" min="900" max="2100" step="25" data-k="${k}.max"></div></div>
+  ${rmeter(`swr_${n}`)}
+  <div class="err" data-err="${k}.ch"></div><div class="err" data-err="${k}.min"></div>${extra||""}</div>`;
 }
+const LOCK_US=1500;
+const lockOffs=AX.map(a=>`<div class="f"><label>${a[0].toUpperCase()+a.slice(1)} offset (µs)</label><div class="row" style="flex-wrap:nowrap"><input type="number" min="-500" max="500" step="1" data-k="switches.disable.offset.${a}"><span class="mono" id="lk_${a}" style="white-space:nowrap">-</span></div></div><div class="err" data-err="switches.disable.offset.${a}"></div>`).join("");
 $("#switches").innerHTML=swCard("recenter","Recenter","Rising edge captures the current head position as the new centre (RAM only).")+
-  swCard("disable","Disable HT (force center)","While active, every axis ramps to its park position (centre plus park offset).")+
-  swCard("arm","Arm channel","Only used to turn Wi-Fi off when armed and to refuse save, firmware update, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) while armed. It never affects the RC link. Active = armed.");
+  swCard("disable","Lock Center (disable headtracking)","While active, every axis ramps to true centre, 1500 µs, plus the offset below. Recenter, output centre and park offset do not apply. The result is kept within each axis's output min/max.",lockOffs)+
+  swCard("arm","Arm channel","Only used to turn Wi-Fi off when armed and to refuse save, firmware update, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) while armed. It never affects the RC link. Active = armed.")+
+  `<p class="dim" style="grid-column:1/-1">Like Betaflight modes: a switch is active while its channel is inside its range (green band; the white marker is the channel now). Several switches can share one channel, for example a 3-position switch with Recenter on one end and Lock Center on the other.</p>`;
 
 // ---- bars
 function mkBars(id,lid){let b="",l="";for(let i=0;i<16;i++){b+=`<div class="bar"><b></b><i></i></div>`;l+=`<span>${i+1}</span>`;}$(id).innerHTML=b;$(lid).innerHTML=l;}
@@ -406,7 +409,7 @@ function render(){
   updTgtNote();
   if(det&&st.sbus)det.samples.push(st.sbus.slice());
   const tg=st.targets.filter(x=>x>0), src=st.sources;
-  const stCls={live:"ok",parked:"warn","sbus-lost":"bad",disabled:"","no-target":""};
+  const stCls={live:"ok",locked:"warn","sbus-lost":"bad",disabled:"","no-target":""};
   let p=pill(`ELRS ${st.link.up?"UP":"down"} · ${st.link.fps} fps`,st.link.up?"ok":"bad");
   const sbf=st.sbus_st, sbok=sbf.age_ms>=0&&sbf.age_ms<200&&!(sbf.flags&8);
   p+=pill(`SBUS ${sbf.baud===200000?"200k (fast)":"100k"} · ${sbf.fps} fps${sbf.flags&4?" · frame-lost":""}${sbf.flags&8?" · FAILSAFE":""}`,sbok?"ok":"bad");
@@ -431,14 +434,18 @@ function render(){
     const sbusOk=st.sbus_st&&st.sbus_st.age_ms>=0&&st.sbus_st.age_ms<200&&a.in>0;
     setRm("in_"+n,{title:`SBUS in (raw) · CH${src}`+(sbusOk?"":" · no signal"),value:sbusOk?a.in+" µs":"—",off:!sbusOk,
       min:ac.in_min||988,ctr:ac.in_center||1500,max:ac.in_max||2012,pos:sbusOk?a.in:null});
-    const stTxt={live:"Live",parked:"Parked (disable switch)","sbus-lost":"Holding / parked (SBUS lost)",disabled:"Output disabled","no-target":"Output disabled (no CRSF target)"}[a.state]||a.state;
+    const stTxt={live:"Live",locked:"Locked at centre (Lock Center switch)","sbus-lost":"Holding / parked (SBUS lost)",disabled:"Output disabled","no-target":"Output disabled (no CRSF target)"}[a.state]||a.state;
     const tgt=ac.target_crsf_ch?` · CH${ac.target_crsf_ch}`:"";const active=a.state!=="disabled"&&a.state!=="no-target";
     const pmin=ac.out_min||988,pmax=ac.out_max||2012,park=Math.max(pmin,Math.min(pmax,(ac.out_center||1500)+(ac.park_offset||0)));
     setRm("out_"+n,{title:`Output to FC${tgt} · ${stTxt}`,value:active?a.out+" µs":"—",off:!active,
       min:pmin,ctr:ac.out_center||1500,max:pmax,park:park,ghost:active&&a.blend>0?a.live:null,pos:active?a.out:null});});
   // switches
   const swv=(c)=>c?`CH${c}: ${st.rc_in[c-1]} µs`:"no channel";
-  if(cfg){[["recenter",st.sw.recenter],["disable",st.sw.disable],["arm",st.armed_sw]].forEach(([n,on])=>{const e=$("#sw_"+n);e.textContent=on?"ACTIVE":"inactive";e.className="pill "+(on?(n==="arm"?"bad":"warn"):"");$("#swv_"+n).textContent=swv(cfg.switches[n].ch);});}
+  if(cfg){[["recenter",st.sw.recenter],["disable",st.sw.disable],["arm",st.armed_sw]].forEach(([n,on])=>{const e=$("#sw_"+n);e.textContent=on?"ACTIVE":"inactive";e.className="pill "+(on?(n==="arm"?"bad":"warn"):"");$("#swv_"+n).textContent=swv(cfg.switches[n].ch);
+    const sc=cfg.switches[n],v=sc.ch?st.rc_in[sc.ch-1]:null;
+    setRm("swr_"+n,{title:sc.ch?`CH${sc.ch}`:"no channel",value:sc.ch?v+" µs":"—",off:!sc.ch,min:sc.min,max:sc.max,ctr:null,pos:sc.ch?v:null});});
+    AX.forEach(a=>{const ac=get(cfg,"ht.axes."+a)||{},off=get(cfg,"switches.disable.offset."+a)||0,mn=ac.out_min||988,mx=ac.out_max||2012;
+      const want=LOCK_US+off,us=Math.max(mn,Math.min(mx,want));$("#lk_"+a).textContent=`→ ${us} µs`+(us!==want?` (limited by output ${us<want?"max":"min"})`:"");});}
   $("#fmNow").textContent=st.fm_fresh?`"${st.fm}" → ${st.fm_armed?"armed":"disarmed"}${st.fm_learned?"":" (hint inactive: no disarmed marker seen from this FC yet)"}`:"none received";
   // banners
   $("#ptBanner").classList.toggle("show",st.pt.active);$("#ptBaud").textContent=st.pt.baud;$("#ptIdle").textContent=st.pt.idle_s;$("#ptIdleMax").textContent=st.pt.idle_limit_s;

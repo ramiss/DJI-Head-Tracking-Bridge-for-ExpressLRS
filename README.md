@@ -31,7 +31,10 @@ Measured latency introduced by the ESP and this firmware is averaging 24 µs, an
     ramps, with no steps. If SBUS is lost, the last value is held, then the output  
     ramps to park (centre by default). Edge hold and pitch freeze stop the goggles'  
     flips (see [DJI goggles settings](#dji-goggles-settings)).
-*   **Switches:** recenter, disable HT (force centre), and the arm channel.
+*   **Switches:** recenter, Lock Center (disable headtracking), and the arm channel. Like  
+    Betaflight modes, each is active while its channel is inside a range you set, and  
+    several can share one channel (e.g. a 3-position switch). Lock Center ramps every axis  
+    to true centre, 1500 µs, plus a per-axis offset.
 *   **Wi-Fi AP + web UI** for setup and live monitoring. Wi-Fi turns **off when armed**.
 *   **Receiver flashing through the bridge:** HT-Bridge emulates Betaflight's  
     passthrough on its USB port, so ELRS Configurator and the ELRS web flasher can  
@@ -196,9 +199,14 @@ For another board, replace `xiao_s3` with its build target (see [Wiring](#wiring
 6.  Pick a **CRSF target channel** for each axis. Use AUX channels your radio  
     does not use. CH1–4, the arm channel and the switch channels are refused.
 7.  Set reverse, limits, deadband, expo and gain while watching the live preview.
-8.  **Switches:** set the **arm channel** (default CH5, armed above 1500 µs).  
-    This drives the Wi-Fi policy and the safety refusals, so get it right.  
-    Optionally set the recenter and disable HT (force centre) switches.
+8.  **Switches:** set the **arm channel** and its range (default CH5, armed at 1525–2100 µs,  
+    i.e. above centre), the same way as Betaflight's Modes tab. This drives the Wi-Fi policy  
+    and the safety refusals, so get it right. Optionally set the Recenter and  
+    Lock Center (disable headtracking) switches; they may share a channel with each other  
+    or with the arm switch. Lock Center sends 1500 µs plus the per-axis offset on that page,  
+    kept within each axis's output min/max; the page shows the resulting µs per axis.  
+    Saved configs from older versions are converted: "above threshold T" becomes T+1–2100,  
+    "inverted" becomes 900–T.
 9.  Press **Save**. Settings apply live as you edit. Save makes them permanent.
 
 ## Flight controller settings

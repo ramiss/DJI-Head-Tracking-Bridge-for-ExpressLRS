@@ -38,8 +38,10 @@ static void test_defaults_valid_and_as_specified() {
     TEST_ASSERT_EQUAL(16, c.axis[AXIS_ROLL].source_sbus_ch);
     for (int i = 0; i < 3; i++) TEST_ASSERT_EQUAL(0, c.axis[i].target_crsf_ch);
     TEST_ASSERT_EQUAL(5, c.sw_arm.ch);
-    TEST_ASSERT_EQUAL(1500, c.sw_arm.threshold_us);
-    TEST_ASSERT_EQUAL(1700, c.sw_recenter.threshold_us);
+    TEST_ASSERT_EQUAL(1525, c.sw_arm.min_us);
+    TEST_ASSERT_EQUAL(2100, c.sw_arm.max_us);
+    TEST_ASSERT_EQUAL(1700, c.sw_recenter.min_us);
+    for (int i = 0; i < kNumAxes; i++) TEST_ASSERT_EQUAL(0, c.lock_offset[i]);
     TEST_ASSERT_EQUAL(300, c.ramp_ms);
     for (int i = 0; i < kNumAxes; i++) TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.4f, c.axis[i].gain);
     TEST_ASSERT_EQUAL(100, c.sbus_timeout_ms);
@@ -67,8 +69,10 @@ static void test_json_roundtrip() {
     c.axis[AXIS_YAW].expo = 0.3f;
     c.axis[AXIS_YAW].gain = 1.5f;
     c.axis[AXIS_YAW].park_offset = -120;
-    c.sw_recenter = {9, 1800, true};
-    c.sw_disable = {10, 1600, false};
+    c.sw_recenter = {9, 900, 1800};
+    c.sw_disable = {10, 1600, 2100};
+    c.lock_offset[AXIS_PITCH] = -30;
+    c.lock_offset[AXIS_ROLL] = 25;
     c.arm_use_fm_hint = true;
     strcpy(c.wifi.ssid, "MyBridge");
     c.wifi.tx_power_dbm = 11.0f;
@@ -82,6 +86,33 @@ static void test_json_roundtrip() {
     TEST_ASSERT_TRUE(configEquals(c, back));
     back.axis[AXIS_ROLL].gain = 2.0f;
     TEST_ASSERT_FALSE(configEquals(c, back));
+}
+
+static void test_migrate_v1_switch_threshold_to_range() {
+    const char* v1 = R"({"schema":1,"switches":{"arm":{"ch":5,"threshold":1500,"invert":false},)"
+                     R"("recenter":{"ch":9,"threshold":1700,"invert":true},"disable":{"ch":0}}})";
+    Config c;
+    ValidationResult e;
+    TEST_ASSERT_TRUE_MESSAGE(configFromJsonText(v1, strlen(v1), c, e), e.count ? e.errors[0].msg : "?");
+    TEST_ASSERT_EQUAL(1501, c.sw_arm.min_us);  // "> 1500"
+    TEST_ASSERT_EQUAL(2100, c.sw_arm.max_us);
+    TEST_ASSERT_EQUAL(900, c.sw_recenter.min_us);  // inverted: "<= 1700"
+    TEST_ASSERT_EQUAL(1700, c.sw_recenter.max_us);
+    TEST_ASSERT_EQUAL(1700, c.sw_disable.min_us);  // no threshold: default range kept
+}
+
+static void test_switch_range_and_lock_offset_validation() {
+    Config c = defaultConfig();
+    TEST_ASSERT_TRUE(validate(c).ok());
+    c.sw_disable = {9, 1500, 1500};  // min must be < max
+    TEST_ASSERT_TRUE(validate(c).has("switches.disable.min"));
+    c.sw_disable = {9, 850, 1300};
+    TEST_ASSERT_TRUE(validate(c).has("switches.disable.min"));
+    c.sw_disable = {9, 900, 1300};
+    c.sw_recenter = {9, 1700, 2100};  // shared channel is fine
+    TEST_ASSERT_TRUE(validate(c).ok());
+    c.lock_offset[AXIS_YAW] = 501;
+    TEST_ASSERT_TRUE(validate(c).has("switches.disable.offset.yaw"));
 }
 
 static void test_partial_merge_keeps_other_fields() {
@@ -249,5 +280,7 @@ int main(int, char**) {
     RUN_TEST(test_guard_out_of_range);
     RUN_TEST(test_guards_enforced_on_import_path);
     RUN_TEST(test_field_validation);
+    RUN_TEST(test_migrate_v1_switch_threshold_to_range);
+    RUN_TEST(test_switch_range_and_lock_offset_validation);
     return UNITY_END();
 }

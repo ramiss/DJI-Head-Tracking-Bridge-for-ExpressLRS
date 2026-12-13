@@ -5,6 +5,9 @@
 // -> gain -> asymmetric map to output limits = "live" value.
 // The injected value blends between live and the park position
 // (out_center + park_offset) with a ramp, so there are no step changes.
+// Lock center (the "disable" switch) blends that result towards true centre,
+// 1500 us + lock_offset (clamped to the output limits), with the same ramp;
+// recenter, out_center and park_offset do not apply to it.
 #pragma once
 
 #include <stdint.h>
@@ -27,7 +30,8 @@ float expo(float n, float e);
 float clampf(float v, float lo, float hi);
 }  // namespace htmath
 
-// Switch evaluation: active when value > threshold, XOR invert. ch==0 -> never.
+// Switch evaluation: active while the channel (clamped to 900..2100 us) is
+// within [min_us, max_us]. ch==0 -> never.
 bool switchActive(const SwitchCfg& s, const uint16_t rc_raw[16]);
 
 class EdgeDetector {
@@ -79,6 +83,8 @@ class HtProcessor {
     float outUs(int i) const { return ax_[i].out_us; }
     float liveUs(int i) const { return ax_[i].live_us; }
     float blend(int i) const { return ax_[i].blend; }
+    float lockBlend(int i) const { return ax_[i].lock_blend; }
+    static constexpr float kLockCenterUs = 1500.0f;
     float recenterOffset(int i) const { return ax_[i].n_rc; }
     int8_t edgeHold(int i) const { return ax_[i].hold; }
     bool pitchFrozen() const { return frozen_; }  // yaw/roll frozen (pitch beyond its limits)
@@ -91,6 +97,7 @@ class HtProcessor {
         float live_us = 1500.0f;
         float out_us = 1500.0f;
         float blend = 1.0f;    // 0 = live, 1 = parked; start parked (no step at boot)
+        float lock_blend = 0.0f;  // 0 = normal output, 1 = lock center position
         bool live_valid = false;
         uint8_t state = AXIS_STATE_SBUS_LOST;
         EdgeHold eh;
