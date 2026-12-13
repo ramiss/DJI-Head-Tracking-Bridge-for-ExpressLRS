@@ -12,8 +12,8 @@
       "label": "HT-Bridge: Publish Release (tag + push)",
       "detail": "Tag a stable vX.Y.Z and push; CI builds every board + the flasher and publishes the GitHub Release.",
       "type": "process",
-      "command": "${userHome}/.platformio/penv/bin/pio",
-      "windows": { "command": "${userHome}\\.platformio\\penv\\Scripts\\pio.exe" },
+      "command": "${env:HOME}/.platformio/penv/bin/pio",
+      "windows": { "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\pio.exe" },
       "args": ["run", "-e", "xiao_s3", "-t", "publish_release"],
       "problemMatcher": [],
       "presentation": { "reveal": "always", "panel": "dedicated", "focus": true, "clear": true }
@@ -22,8 +22,8 @@
       "label": "HT-Bridge: Publish Pre-release (beta tag + push)",
       "detail": "Tag vX.Y.Z-beta.N and push; CI publishes it flagged as a Pre-release.",
       "type": "process",
-      "command": "${userHome}/.platformio/penv/bin/pio",
-      "windows": { "command": "${userHome}\\.platformio\\penv\\Scripts\\pio.exe" },
+      "command": "${env:HOME}/.platformio/penv/bin/pio",
+      "windows": { "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\pio.exe" },
       "args": ["run", "-e", "xiao_s3", "-t", "publish_prerelease"],
       "problemMatcher": [],
       "presentation": { "reveal": "always", "panel": "dedicated", "focus": true, "clear": true }
@@ -32,8 +32,8 @@
       "label": "HT-Bridge: Build Flasher (.exe)",
       "detail": "PyInstaller build -> flasher/dist/HT-Bridge-Flasher.exe",
       "type": "process",
-      "command": "${userHome}/.platformio/penv/bin/pio",
-      "windows": { "command": "${userHome}\\.platformio\\penv\\Scripts\\pio.exe" },
+      "command": "${env:HOME}/.platformio/penv/bin/pio",
+      "windows": { "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\pio.exe" },
       "args": ["run", "-e", "xiao_s3", "-t", "build_flasher"],
       "problemMatcher": [],
       "presentation": { "reveal": "always", "panel": "shared", "clear": true }
@@ -42,8 +42,8 @@
       "label": "HT-Bridge: Run Flasher (from source)",
       "detail": "Launch the flasher GUI from flasher/ without building the .exe.",
       "type": "process",
-      "command": "${userHome}/.platformio/penv/bin/pio",
-      "windows": { "command": "${userHome}\\.platformio\\penv\\Scripts\\pio.exe" },
+      "command": "${env:HOME}/.platformio/penv/bin/pio",
+      "windows": { "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\pio.exe" },
       "args": ["run", "-e", "xiao_s3", "-t", "run_flasher"],
       "problemMatcher": [],
       "presentation": { "reveal": "always", "panel": "shared", "clear": true }
