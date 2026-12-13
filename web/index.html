@@ -267,7 +267,7 @@ function axisCard(a){
   ${lim("in")}<div class="err" data-err="${k}.in_min" style="margin:-4px 0 6px 150px"></div>
   <div class="f"><label>Reverse</label><input type="checkbox" data-k="${k}.reverse"></div>
   <div class="f"><label>Edge hold</label><input type="checkbox" data-k="${k}.edge_hold"></div>
-  <div class="dim" style="margin:-4px 0 8px 150px;font-size:12px">The O4 flips yaw and roll to the other end when you turn past the end of the range. With edge hold, the axis stays at the edge until you come back the same way.</div>
+  <div class="dim" style="margin:-4px 0 8px 150px;font-size:12px">Prevents the O4 from flipping to the otherside at edges.</div>
   <div class="dim mono" style="margin:-4px 0 8px 150px;font-size:12px" id="flip_${a}">-</div>
   ${rng("deadband",0,0.2,0.005)}${rng("expo",0,1,0.01)}${rng("gain",0.1,3,0.05)}
   ${lim("out")}<div class="err" data-err="${k}.out_min" style="margin:-4px 0 6px 150px"></div>
@@ -328,10 +328,10 @@ function swCard(n,title,desc,extra){
 }
 const LOCK_US=1500;
 const lockOffs=AX.map(a=>`<div class="f"><label>${a[0].toUpperCase()+a.slice(1)} offset (µs)</label><div class="row" style="flex-wrap:nowrap"><input type="number" min="-500" max="500" step="1" data-k="switches.disable.offset.${a}"><span class="mono" id="lk_${a}" style="white-space:nowrap">-</span></div></div><div class="err" data-err="switches.disable.offset.${a}"></div>`).join("");
-$("#switches").innerHTML=swCard("recenter","Recenter","Rising edge captures the current head position as the new centre (RAM only).")+
-  swCard("disable","Lock Center (disable headtracking)","While active, every axis ramps to true centre, 1500 µs, plus the offset below. Recenter, output centre and park offset do not apply. The result is kept within each axis's output min/max.",lockOffs)+
-  swCard("arm","Arm channel","Only used to turn Wi-Fi off when armed and to refuse save, firmware update, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) while armed. It never affects the RC link. Active = armed.")+
-  `<p class="dim" style="grid-column:1/-1">Like Betaflight modes: a switch is active while its channel is inside its range (green band; the yellow marker is the channel now). Drag the end handles to resize the range, drag the band to move it, or click the track to move the nearest end (25 µs steps). Several switches can share one channel, for example a 3-position switch with Recenter on one end and Lock Center on the other.</p>`;
+$("#switches").innerHTML=swCard("recenter","Recenter","Captures head position as the new centre (session only).")+
+  swCard("disable","Lock Center (disable headtracking)","Forces actual gimbal center (1500ms) plus offset",lockOffs)+
+  swCard("arm","Arm channel","Used to disable Wi-Fi and GUI when armed.")+
+  `<p class="dim" style="grid-column:1/-1">Drag endpoints or range to adjust.</p>`;
 $$(".bfr").forEach(bfInit);
 
 // ---- bars
