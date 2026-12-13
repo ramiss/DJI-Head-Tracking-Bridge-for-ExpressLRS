@@ -60,6 +60,8 @@ UART hardware, so no external inverter is needed. Pins are defined in
 
 ### Seeed XIAO ESP32-S3
 
+![HT-Bridge wiring with a Seeed XIAO ESP32-S3, ELRS receiver, DJI O4 Air Unit and flight controller](docs/img/wiring_xiao.png)
+
 | Signal | From → To | XIAO pin | GPIO |
 | --- | --- | --- | --- |
 | CRSF in (RC, link stats) | ELRS RX **TX** pad → HT-Bridge | **D7** | 44 |
