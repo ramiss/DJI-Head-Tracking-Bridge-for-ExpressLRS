@@ -1,20 +1,20 @@
 """Draws docs/img/wiring_xiao.png: HT-Bridge wiring for the Seeed XIAO ESP32-S3.
 
-Usage: python tools/draw_wiring.py <seeed_xiao_pinout.png> <fc_wiring_diagram.png>
+Usage: python tools/draw_wiring.py <seeed_xiao_pinout.png> <fc_wiring_diagram.png> <receiver.png>
 
-The board, receiver and O4 pictures are cropped from those two source images
-(the Seeed XIAO ESP32-S3 pinout and a flight-controller wiring diagram that
-shows an ELRS EL24E receiver and a DJI O4 Air Unit Pro). Requires Pillow.
+The pictures are cropped from those source images: the Seeed XIAO ESP32-S3
+pinout, a flight-controller wiring diagram that shows a DJI O4 Air Unit Pro,
+and a SpeedyBee Nano 2.4G ELRS receiver product photo. Requires Pillow.
 """
 import os
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-XIAO_SRC, FC_SRC = sys.argv[1], sys.argv[2]
+XIAO_SRC, FC_SRC, RX_SRC = sys.argv[1], sys.argv[2], sys.argv[3]
 OUT = os.path.join(os.path.dirname(__file__), "..", "docs", "img", "wiring_xiao.png")
 
-W, H = 2200, 1600
+W, H = 2200, 2010
 img = Image.new("RGB", (W, H), "white")
 d = ImageDraw.Draw(img)
 FONT = "C:/Windows/Fonts/segoeuib.ttf"
@@ -65,6 +65,8 @@ def chip(x0, y, text, color, w, fg="white"):
 
 
 def wire(pts, color, label=None, at=None):
+    # White casing: where wires cross, the later one is seen passing over.
+    d.line(pts, fill="white", width=LW + 6, joint="curve")
     d.line(pts, fill=color, width=LW, joint="curve")
     for p in pts[1:-1]:
         d.ellipse((p[0] - LW / 2, p[1] - LW / 2, p[0] + LW / 2, p[1] + LW / 2), fill=color)
@@ -105,31 +107,24 @@ R_D9 = right_tags(4, [("D9", G_DIG, 50), ("GPIO8", G_GPIO, 80)])
 R_D8 = right_tags(5, [("D8", G_DIG, 50), ("GPIO7", G_GPIO, 80)])
 R_D7 = right_tags(6, [("D7", G_DIG, 50), ("RX", G_UART, 44), ("GPIO44", G_GPIO, 80)])
 
-# ---- Receiver (crop of the EL24E from the FC diagram) -----------------------
-fc = Image.open(FC_SRC).convert("RGB")
-rs = 1.7
-rx_img = fc.crop((60, 1470, 290, 1690))
-rx_img = rx_img.resize((int(230 * rs), int(220 * rs)), Image.LANCZOS)
-RXX, RXY = 110, 380
+# ---- Receiver (crop of the SpeedyBee Nano 2.4G product photo) ---------------
+# Pads RX, TX, 5V, GND along the bottom edge. The "SB Nano 2G4RX" print is
+# painted over in the board colour.
+rxsrc = Image.open(RX_SRC).convert("RGB")
+board_col = rxsrc.getpixel((170, 130))  # plain board, right of the print
+ImageDraw.Draw(rxsrc).rectangle((53, 127, 156, 141), fill=board_col)
+rs = 1.9
+rq0, rq1, rq2, rq3 = 48, 118, 186, 350
+rx_img = rxsrc.crop((rq0, rq1, rq2, rq3))
+rx_img = rx_img.resize((int((rq2 - rq0) * rs), int((rq3 - rq1) * rs)), Image.LANCZOS)
+RXX, RXY = 600, 850
 img.paste(rx_img, (RXX, RXY))
-RX_END = RXX + 230 * rs - 4
-
-
-# Stub rows on the receiver crop: find each coloured stub at the right edge.
-def stub_y(col):
-    px = fc.load()
-    ys = [y for y in range(1470, 1690)
-          if sum(abs(a - b) for a, b in zip(px[285, y], col)) < 120]
-    return RXY + ((min(ys) + max(ys)) / 2 - 1470) * rs
-
-
-yR = stub_y((80, 190, 235))
-yT = stub_y((70, 215, 110))
-yP = stub_y((215, 85, 35))
-yM = stub_y((15, 15, 15))
+pad_x = [RXX + (x - rq0) * rs for x in (67, 98, 129, 159)]  # RX, TX, 5V, GND
+PAD_Y = RXY + (334 - rq1) * rs
+RX_BOTTOM = RXY + (rq3 - rq1) * rs
 
 # ---- FC (drawn) -------------------------------------------------------------
-FCX0, FCX1, FCY0, FCY1 = 1800, 2130, 180, 1120
+FCX0, FCX1, FCY0, FCY1 = 1800, 2130, 180, 1560
 d.rounded_rectangle((FCX0, FCY0, FCX1, FCY1), radius=28, fill=(32, 34, 38))
 d.text(((FCX0 + FCX1) / 2, 410), "FLIGHT", font=f_title, fill="white", anchor="mm")
 d.text(((FCX0 + FCX1) / 2, 452), "CONTROLLER", font=f_title, fill="white", anchor="mm")
@@ -144,19 +139,21 @@ def fc_pad(y, text, sub=None):
 
 
 # ---- Wires ------------------------------------------------------------------
-xA, xB, xC, xD = 640, 595, 565, 535
-yBelow, yP2, yM2 = 800, 840, 880
-# Receiver R pad <- D6 (telemetry from the bridge)
-wire([(RX_END, yR), (xA, yR), (xA, ly(6)), (L_D6, ly(6))], C_RX, "RX", ((RX_END + xA) / 2 + 10, yR))
-# Receiver T pad -> D7 (RC frames into the bridge)
+# RX and TX wrap round the receiver's left side (RX outermost), so nothing crosses.
+Y_TX, Y_RX, Y_G, Y_5 = PAD_Y + 50, PAD_Y + 90, PAD_Y + 60, PAD_Y + 95
+xw_tx, xw_rx, y_under = 520, 470, 800
+# Receiver RX pad <- D6 (telemetry from the bridge)
+wire([(pad_x[0], PAD_Y), (pad_x[0], Y_RX), (xw_rx, Y_RX), (xw_rx, ly(6)), (L_D6, ly(6))], C_RX, "RX",
+     ((xw_rx + L_D6) / 2, ly(6)))
+# Receiver TX pad -> D7 (RC frames into the bridge)
 xT = R_D7 + 40
-wire([(RX_END, yT), (xB, yT), (xB, yBelow), (xT, yBelow), (xT, ry(6)), (R_D7, ry(6))], C_TX, "TX",
-     (1100, yBelow))
+wire([(pad_x[1], PAD_Y), (pad_x[1], Y_TX), (xw_tx, Y_TX), (xw_tx, y_under), (xT, y_under), (xT, ry(6)),
+      (R_D7, ry(6))], C_TX, "TX", (1200, y_under))
 # Receiver power from the FC
-wire([(RX_END, yP), (xC, yP), (xC, yP2), (FCX0, yP2)], C_5V, "5V", (1100, yP2))
-wire([(RX_END, yM), (xD, yM), (xD, yM2), (FCX0, yM2)], C_GND, "GND", (1100, yM2))
-fc_pad(yP2, "5V", "receiver")
-fc_pad(yM2, "GND", "receiver")
+wire([(pad_x[2], PAD_Y), (pad_x[2], Y_5), (FCX0, Y_5)], C_5V, "5V", (1200, Y_5))
+wire([(pad_x[3], PAD_Y), (pad_x[3], Y_G), (FCX0, Y_G)], C_GND, "GND", (1200, Y_G))
+fc_pad(Y_5, "5V", "receiver")
+fc_pad(Y_G, "GND", "receiver")
 # Bridge power and the bridge <-> FC UART
 wire([(R_5V, ry(0)), (FCX0, ry(0))], C_5V, "5V", (1640, ry(0)))
 wire([(R_GND, ry(1)), (FCX0, ry(1))], C_GND, "GND", (1640, ry(1)))
@@ -171,46 +168,47 @@ d.text((FCX0 + 28, ry(5) + 40), "CRSF, full duplex", font=f_note, fill=(160, 166
 
 # ---- O4 Air Unit (crop from the FC diagram) ---------------------------------
 os_ = 0.78
+fc = Image.open(FC_SRC).convert("RGB")
 o4 = fc.crop((520, 1983, 975, 2480))
 dd = ImageDraw.Draw(o4)
 dd.rectangle((0, 0, 172, 60), fill="white")       # stray wires of the source drawing
 dd.rectangle((400, 0, 455, 60), fill="white")
 dd.rectangle((165, 0, 305, 12), fill="white")     # wire stubs above the connector
 o4 = o4.resize((int(455 * os_), int(497 * os_)), Image.LANCZOS)
-O4X, O4Y = 230, 1090
+O4X, O4Y = 130, 1560
 img.paste(o4, (O4X, O4Y))
 conn_l, conn_r = O4X + 178 * os_, O4X + 290 * os_
 cxs = [conn_l + (conn_r - conn_l) * k / 4 for k in range(5)]  # SBUS, 10V, GND, TX, RX
 ctop = O4Y + 10 * os_
 # SBUS -> D1 (head tracking into the bridge); routed round the receiver
-wire([(cxs[0], ctop), (cxs[0], 980), (90, 980), (90, ly(1)), (L_D1, ly(1))], C_SBUS, "SBUS",
+wire([(cxs[0], ctop), (cxs[0], 1530), (60, 1530), (60, ly(1)), (L_D1, ly(1))], C_SBUS, "SBUS",
      (400, ly(1)))
 # O4 power and DisplayPort UART to the FC, as before
-o4w = [(cxs[1], 920, C_10V, "10V", "10V / VBAT", None),
-       (cxs[2], 960, C_GND, "GND", "GND", None),
-       (cxs[3], 1000, C_TX, "TX", "RX", "UART m (DisplayPort)"),
-       (cxs[4], 1040, C_RX, "RX", "TX", "UART m (DisplayPort)")]
+o4w = [(cxs[1], 1400, C_10V, "10V", "10V / VBAT", None),
+       (cxs[2], 1440, C_GND, "GND", "GND", None),
+       (cxs[3], 1480, C_TX, "TX", "RX", "UART m (DisplayPort)"),
+       (cxs[4], 1520, C_RX, "RX", "TX", "UART m (DisplayPort)")]
 for x, y, col, lab, pad, sub in o4w:
-    wire([(x, ctop), (x, y), (FCX0, y)], col, lab, (1380, y))
+    wire([(x, ctop), (x, y), (FCX0, y)], col, lab, (1500, y))
     fc_pad(y, pad, sub)
 # Wire stubs drawn over the connector top edge.
 for x, (col) in zip(cxs, [C_SBUS, C_10V, C_GND, C_TX, C_RX]):
     d.line([(x, ctop), (x, ctop + 14)], fill=col, width=LW)
 
 # ---- Captions ----------------------------------------------------------------
-d.text((RXX + 230 * rs / 2, RXY + 220 * rs + 22), "ELRS receiver", font=f_fc, fill=(60, 60, 60), anchor="mm")
+d.text((pad_x[3] + 60, RXY + 200), "ELRS receiver", font=f_fc, fill=(60, 60, 60), anchor="lm")
 d.text((BX + (cx1 - cx0) * s / 2, BY - 30), "HT-Bridge: Seeed XIAO ESP32-S3", font=f_fc, fill=(60, 60, 60),
        anchor="mm")
 d.text((O4X + 455 * os_ / 2, O4Y + 497 * os_ + 20), "DJI O4 Air Unit", font=f_fc, fill=(60, 60, 60), anchor="mm")
 notes = [
-    "The receiver no longer connects to the FC's data pads: its TX/RX go to the bridge (D7/D6).",
+    "The receiver no longer connects to the FC's data pads: its TX/RX go to the bridge (D7/D6). Any ELRS receiver.",
     "The O4's SBUS wire goes to the bridge (D1). Its power and DisplayPort wires stay on the FC.",
     "The FC UART for the bridge: serial RX, CRSF, full duplex, not inverted. Fit the Wi-Fi antenna to the XIAO's U.FL.",
 ]
 for k, t in enumerate(notes):
-    d.text((760, 1330 + k * 36), t, font=f_note, fill=(70, 70, 70))
+    d.text((640, 1700 + k * 36), t, font=f_note, fill=(70, 70, 70))
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
-img = img.crop((0, 70, W, H - 120))
+img = img.crop((0, 70, W, H))
 img.save(OUT, optimize=True)
 print("wrote", os.path.normpath(OUT))
