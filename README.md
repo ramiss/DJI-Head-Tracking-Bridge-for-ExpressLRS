@@ -341,7 +341,7 @@ Passthrough is refused while armed. Details: [docs/PASSTHROUGH.md](docs/PASSTHRO
 *   On the bench, with the link never up, it comes on about 2 s after boot.
 *   **Recovery:** hold **BOOT** for 3 s to force the AP on for 5 minutes. Use this  
     if a wrong arm channel makes the device think it is always armed.
-*   Default TX power is low (5 dBm, about 3 mW): plenty for a phone within a few metres, less heat, and it sits next to receivers. Raise it on the Wi-Fi tab if you need more range.
+*   Default TX power is 13 dBm (about 20 mW). Change it on the Wi-Fi tab: lower means less heat and less 2.4 GHz noise next to the receiver, higher means more range.
 *   **Idle timeout (optional, off by default):** _Turn off when idle_ on the Wi-Fi tab  
     switches the AP off after _Idle timeout_ seconds (300 by default, 30..3600) with no  
     phone or laptop connected. The timer restarts whenever a client is connected. To  

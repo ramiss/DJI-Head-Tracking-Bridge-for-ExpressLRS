@@ -76,7 +76,7 @@ Config defaultConfig() {
     c.wifi.ssid[0] = '\0';
     strncpy(c.wifi.password, "htbridge", sizeof(c.wifi.password));
     c.wifi.channel = 6;
-    c.wifi.tx_power_dbm = 5.0f;  // ~3 mW: ample for a few metres, less heat on the bench
+    c.wifi.tx_power_dbm = 13.0f;  // ~20 mW
     c.wifi.on_delay_ms = 2000;
     c.wifi.idle_off = false;  // off by default: the BOOT button is usually not reachable in the airframe
     c.wifi.idle_off_s = 300;

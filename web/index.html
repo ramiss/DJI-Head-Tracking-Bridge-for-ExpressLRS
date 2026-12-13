@@ -65,6 +65,22 @@ input[type=range]{padding:0}
 .rm .ps{position:absolute;top:-2px;width:10px;height:26px;margin-left:-5px;background:#fff;border:2px solid var(--ht);border-radius:3px;box-shadow:0 0 4px #000}
 .rm .gh{position:absolute;top:3px;width:4px;height:16px;margin-left:-2px;background:var(--ht);opacity:.45;border-radius:2px}
 .rm.off .bd{background:#55605a;border-color:#3b423d}.rm.off .ps{border-color:var(--dim)}
+/* Betaflight-style mode range slider (Switches) */
+.bfr{margin:6px 0 4px;padding:0 10px;user-select:none;touch-action:none}
+.bfr .hd{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-bottom:2px}
+.bfr .hd b{color:var(--fg);font-weight:600}
+.bfr .trk{position:relative;height:18px;margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;cursor:pointer}
+.bfr .band{position:absolute;top:0;bottom:0;background:#59aa29;cursor:grab}
+.bfr.act .band{background:#7fd36b}
+.bfr .h{position:absolute;top:-5px;width:14px;height:26px;margin-left:-7px;background:#fff;border:1px solid #888;border-radius:3px;cursor:ew-resize;box-shadow:0 1px 3px #000}
+.bfr .h:after{content:"";position:absolute;left:4px;right:4px;top:8px;bottom:8px;border-left:1px solid #aaa;border-right:1px solid #aaa;pointer-events:none}
+.bfr .cur{position:absolute;top:-11px;width:0;height:0;margin-left:-6px;border:6px solid transparent;border-top:8px solid var(--warn);pointer-events:none}
+.bfr .cur:after{content:"";position:absolute;left:-1px;top:-2px;width:2px;height:28px;background:var(--warn);pointer-events:none}
+.bfr .pips{position:relative;height:26px}
+.bfr .pips i{position:absolute;top:0;width:1px;height:5px;background:#5a606c}
+.bfr .pips i.M{height:10px;background:var(--dim)}
+.bfr .pips span{position:absolute;top:11px;transform:translateX(-50%);font-size:11px;color:var(--dim)}
+.bfr.off .band{background:#55605a}.bfr.off .cur{display:none}
 .meter{height:8px;background:var(--panel2);border-radius:4px;position:relative;margin:4px 0 8px}
 .meter i{position:absolute;top:-3px;width:3px;height:14px;background:var(--ht);border-radius:2px}
 .meter s{position:absolute;top:-3px;width:3px;height:14px;background:var(--dim);border-radius:2px;opacity:.6}
@@ -260,13 +276,54 @@ function axisCard(a){
 }
 $("#axes").innerHTML=AX.map(axisCard).join("");
 
+// ---- Betaflight-style range slider: 900..2100 us, 25 us steps, drag either
+// endpoint or the whole band; click the track to move the nearest endpoint.
+const BF_LO=900,BF_HI=2100,BF_STEP=25,BF_MAJ=[900,1000,1200,1400,1500,1600,1800,2000,2100];
+const bfPct=v=>(v-BF_LO)/(BF_HI-BF_LO)*100;
+function bfRange(n){
+  let p="";for(let v=BF_LO;v<=BF_HI;v+=50){const M=BF_MAJ.includes(v);p+=`<i class="${M?"M":""}" style="left:${bfPct(v)}%"></i>`;}
+  BF_MAJ.forEach(v=>p+=`<span style="left:${bfPct(v)}%">${v}</span>`);
+  return `<div class="bfr" id="bfr_${n}" data-sw="${n}"><div class="hd"><span class="t">-</span><b class="v">-</b></div>
+  <div class="trk"><div class="band"></div><div class="cur"></div><div class="h" data-e="min"></div><div class="h" data-e="max"></div></div>
+  <div class="pips">${p}</div></div>`;
+}
+const bfDrag={};  // switch name -> {min,max} while dragging
+function bfDraw(n,mn,mx){const r=$("#bfr_"+n);if(!r)return;const q=s=>r.querySelector(s);
+  q(".band").style.left=bfPct(mn)+"%";q(".band").style.width=(bfPct(mx)-bfPct(mn))+"%";
+  q('[data-e="min"]').style.left=bfPct(mn)+"%";q('[data-e="max"]').style.left=bfPct(mx)+"%";
+  q(".hd .v").textContent=`${mn} – ${mx} µs`;}
+function bfFill(){if(!cfg||!cfg.switches)return;["recenter","disable","arm"].forEach(n=>{if(bfDrag[n])return;const s=cfg.switches[n];if(s)bfDraw(n,s.min,s.max);});}
+function bfInit(r){
+  const n=r.dataset.sw,trk=r.querySelector(".trk");
+  const valAt=x=>{const b=trk.getBoundingClientRect();const v=BF_LO+(x-b.left)/b.width*(BF_HI-BF_LO);return Math.round(v/BF_STEP)*BF_STEP;};
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  trk.addEventListener("pointerdown",ev=>{
+    if(!cfg||!cfg.switches)return;ev.preventDefault();
+    const s=cfg.switches[n],st={min:s.min,max:s.max};const t=ev.target;let mode,grab=0;
+    if(t.classList.contains("h"))mode=t.dataset.e;
+    else if(t.classList.contains("band")){mode="band";grab=valAt(ev.clientX)-st.min;}
+    else{const v=valAt(ev.clientX);mode=Math.abs(v-st.min)<=Math.abs(v-st.max)?"min":"max";}
+    const move=x=>{const v=valAt(x);
+      if(mode==="min")st.min=clamp(v,BF_LO,st.max-BF_STEP);
+      else if(mode==="max")st.max=clamp(v,st.min+BF_STEP,BF_HI);
+      else{const w=st.max-st.min;st.min=clamp(v-grab,BF_LO,BF_HI-w);st.max=st.min+w;}
+      bfDrag[n]=st;bfDraw(n,st.min,st.max);};
+    bfDrag[n]=st;if(mode!=="band")move(ev.clientX);
+    trk.setPointerCapture(ev.pointerId);
+    const mv=e=>move(e.clientX);
+    const up=()=>{trk.removeEventListener("pointermove",mv);trk.removeEventListener("pointerup",up);trk.removeEventListener("pointercancel",up);
+      delete bfDrag[n];
+      if(st.min!==s.min||st.max!==s.max){const k=`switches.${n}`;s.min=st.min;s.max=st.max;queue(k+".min",st.min);queue(k+".max",st.max);}
+      bfFill();};
+    trk.addEventListener("pointermove",mv);trk.addEventListener("pointerup",up);trk.addEventListener("pointercancel",up);
+  });
+}
 function swCard(n,title,desc,extra){
   const k=`switches.${n}`;
   return `<div class="card"><h2>${title}</h2><p class="dim">${desc}</p>
   <div class="pills" style="margin-bottom:8px"><span class="pill" id="sw_${n}">-</span><span class="pill mono" id="swv_${n}">-</span></div>
   <div class="f"><label>Channel</label><select data-k="${k}.ch" data-num="1">${chOpts(true)}</select></div>
-  <div class="f"><label>Range min / max (µs)</label><div class="row" style="flex-wrap:nowrap"><input type="number" min="900" max="2100" step="25" data-k="${k}.min"><input type="number" min="900" max="2100" step="25" data-k="${k}.max"></div></div>
-  ${rmeter(`swr_${n}`)}
+  ${bfRange(n)}
   <div class="err" data-err="${k}.ch"></div><div class="err" data-err="${k}.min"></div>${extra||""}</div>`;
 }
 const LOCK_US=1500;
@@ -274,7 +331,8 @@ const lockOffs=AX.map(a=>`<div class="f"><label>${a[0].toUpperCase()+a.slice(1)}
 $("#switches").innerHTML=swCard("recenter","Recenter","Rising edge captures the current head position as the new centre (RAM only).")+
   swCard("disable","Lock Center (disable headtracking)","While active, every axis ramps to true centre, 1500 µs, plus the offset below. Recenter, output centre and park offset do not apply. The result is kept within each axis's output min/max.",lockOffs)+
   swCard("arm","Arm channel","Only used to turn Wi-Fi off when armed and to refuse save, firmware update, reboot and Receiver flashing mode (ESP32 USB emulates Betaflight passthrough) while armed. It never affects the RC link. Active = armed.")+
-  `<p class="dim" style="grid-column:1/-1">Like Betaflight modes: a switch is active while its channel is inside its range (green band; the white marker is the channel now). Several switches can share one channel, for example a 3-position switch with Recenter on one end and Lock Center on the other.</p>`;
+  `<p class="dim" style="grid-column:1/-1">Like Betaflight modes: a switch is active while its channel is inside its range (green band; the yellow marker is the channel now). Drag the end handles to resize the range, drag the band to move it, or click the track to move the nearest end (25 µs steps). Several switches can share one channel, for example a 3-position switch with Recenter on one end and Lock Center on the other.</p>`;
+$$(".bfr").forEach(bfInit);
 
 // ---- bars
 function mkBars(id,lid){let b="",l="";for(let i=0;i<16;i++){b+=`<div class="bar"><b></b><i></i></div>`;l+=`<span>${i+1}</span>`;}$(id).innerHTML=b;$(lid).innerHTML=l;}
@@ -286,6 +344,7 @@ function fillForm(){
   $$("[data-k]").forEach(el=>{const v=get(cfg,el.dataset.k);if(v===undefined)return;
     if(el.type==="checkbox")el.checked=!!v;else if(document.activeElement!==el)el.value=String(v);});
   $("#dirty").style.display=meta&&meta.dirty?"inline":"none";
+  bfFill();
 }
 function showErrors(errs){
   $$("[data-err]").forEach(e=>e.textContent="");
@@ -443,7 +502,8 @@ function render(){
   const swv=(c)=>c?`CH${c}: ${st.rc_in[c-1]} µs`:"no channel";
   if(cfg){[["recenter",st.sw.recenter],["disable",st.sw.disable],["arm",st.armed_sw]].forEach(([n,on])=>{const e=$("#sw_"+n);e.textContent=on?"ACTIVE":"inactive";e.className="pill "+(on?(n==="arm"?"bad":"warn"):"");$("#swv_"+n).textContent=swv(cfg.switches[n].ch);
     const sc=cfg.switches[n],v=sc.ch?st.rc_in[sc.ch-1]:null;
-    setRm("swr_"+n,{title:sc.ch?`CH${sc.ch}`:"no channel",value:sc.ch?v+" µs":"—",off:!sc.ch,min:sc.min,max:sc.max,ctr:null,pos:sc.ch?v:null});});
+    const r=$("#bfr_"+n);if(r){r.classList.toggle("off",!sc.ch);r.classList.toggle("act",!!on);r.querySelector(".hd .t").textContent=sc.ch?`CH${sc.ch}: ${v} µs`:"no channel";
+      if(sc.ch)r.querySelector(".cur").style.left=bfPct(Math.max(BF_LO,Math.min(BF_HI,v)))+"%";}});
     AX.forEach(a=>{const ac=get(cfg,"ht.axes."+a)||{},off=get(cfg,"switches.disable.offset."+a)||0,mn=ac.out_min||988,mx=ac.out_max||2012;
       const want=LOCK_US+off,us=Math.max(mn,Math.min(mx,want));$("#lk_"+a).textContent=`→ ${us} µs`+(us!==want?` (limited by output ${us<want?"max":"min"})`:"");});}
   $("#fmNow").textContent=st.fm_fresh?`"${st.fm}" → ${st.fm_armed?"armed":"disarmed"}${st.fm_learned?"":" (hint inactive: no disarmed marker seen from this FC yet)"}`:"none received";
