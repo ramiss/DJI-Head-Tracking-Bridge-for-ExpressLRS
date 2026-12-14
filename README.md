@@ -1,18 +1,18 @@
 ## DJI Head Tracking Bridge for ExpressLRS
 
 Watch the video here:  
-[https://youtu.be/8wiJILHnYsM](https://youtu.be/8wiJILHnYsM)  
-  
+[https://youtu.be/8wiJILHnYsM](https://youtu.be/8wiJILHnYsM)
+
 Provides for an ESP32-S3 to pass through ExpressLRS while also receiving the headtracking data from the 04 air unit's SBUS and sends those sbus channels to the flight controller as ExpressLRS channels.
 
-Written for a Seeeduino XIAO ESP32-S3 
+Written for and tested on a Seeeduino XIAO ESP32-S3.  Other targets provided for flexibility, but have not been tested at this time, even on the bench. The Seeeduino XIAO ESP32-S3 hardware build quality is also a known good variable, in this developer's opinion.
 
 ELRS input is prioritized and immediately passes through untouched.
 
-Measured latency introduced by the ESP and this firmware is averaging 24 µs, and at worst about 70 µs - which is about 7 / 100,000's of a second added latency.
+Measured latency introduced by the ESP and this firmware is averaging 24 µs, and at worst about 70 µs - which is about 7 / 100,000's of a second, or 0.07 milliseconds, of added latency. Essentially nothing.
 
-&gt; **Status:** Bench test complete, currently in flight testing.  
-&gt; Work through [docs/BENCH\_TEST.md](docs/BENCH_TEST.md)with **props off** before flying. 
+\> **Status:** Bench test complete, currently in flight testing.  
+\> Work through [docs/BENCH\_TEST.md](docs/BENCH_TEST.md)with **props off** before flying. 
 
 ## What it does
 
