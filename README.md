@@ -1,15 +1,18 @@
 ## DJI Head Tracking Bridge for ExpressLRS
 
+Watch the video here:  
+[https://youtu.be/8wiJILHnYsM](https://youtu.be/8wiJILHnYsM)  
+  
 Provides for an ESP32-S3 to pass through ExpressLRS while also receiving the headtracking data from the 04 air unit's SBUS and sends those sbus channels to the flight controller as ExpressLRS channels.
 
 Written for a Seeeduino XIAO ESP32-S3 
 
-ELRS input is prioritized and immediately passes through untouched.  
-  
+ELRS input is prioritized and immediately passes through untouched.
+
 Measured latency introduced by the ESP and this firmware is averaging 24 µs, and at worst about 70 µs - which is about 7 / 100,000's of a second added latency.
 
-\> **Status:** Bench test complete, currently in flight testing.  
-\> Work through [docs/BENCH\_TEST.md](docs/BENCH_TEST.md)with **props off** before flying. 
+&gt; **Status:** Bench test complete, currently in flight testing.  
+&gt; Work through [docs/BENCH\_TEST.md](docs/BENCH_TEST.md)with **props off** before flying. 
 
 ## What it does
 
@@ -55,8 +58,8 @@ UART hardware, so no external inverter is needed. Pins are defined in
 | Adafruit QT Py ESP32-S3 (8 MB, no PSRAM) | `qtpy_s3` | 8 MB | on-board PCB | RGB NeoPixel on GPIO39 |
 | Adafruit QT Py ESP32-S3 (4 MB + 2 MB PSRAM) | `qtpy_s3_n4r2` | 4 MB | on-board PCB | RGB NeoPixel on GPIO39 |
 
-> The SuperMini and QT Py targets build, but have **not yet been tested on hardware**.  
-> Run the full [bench test](docs/BENCH_TEST.md) on them before flying.
+\> The SuperMini and QT Py targets build, but have **not yet been tested on hardware**.  
+\> Run the full [bench test](docs/BENCH_TEST.md) on them before flying.
 
 ### Seeed XIAO ESP32-S3
 
@@ -83,15 +86,15 @@ edges, so go by the labels, not by position.
 | CRSF out (RC) | HT-Bridge → FC UART **RX** pad | **6** | 6 |
 | CRSF in (telemetry) | FC UART **TX** pad → HT-Bridge | **7** | 7 |
 | SBUS in (head tracking) | O4 **yellow S.Bus** wire → HT-Bridge | **2** | 2 |
-| Power | FC 5 V BEC → SuperMini **5V**, common **GND** |   |   |
+| Power | FC 5 V BEC → SuperMini **5V**, common **GND** |   |   |
 
 ```plaintext
                  +--------------------------+
- ELRS RX  TX ---->| 4      ESP32-S3        6 |----> RX  FC (serial RX UART)
-          RX <----| 5      SuperMini       7 |<---- TX
+ ELRS RX  TX ----&gt;| 4      ESP32-S3        6 |----&gt; RX  FC (serial RX UART)
+          RX &lt;----| 5      SuperMini       7 |&lt;---- TX
                  |                          |
- DJI O4 S.Bus --->| 2 (inverted in HW)       |
-                 |                    5V GND |<---- FC 5 V BEC / GND
+ DJI O4 S.Bus ---&gt;| 2 (inverted in HW)       |
+                 |                    5V GND |&lt;---- FC 5 V BEC / GND
                  |  USB-C: CLI + passthrough |
                  +--------------------------+
 ```
@@ -113,17 +116,17 @@ for yours: `qtpy_s3` or `qtpy_s3_n4r2`.
 | CRSF out (RC) | HT-Bridge → FC UART **RX** pad | **A0** | 18 |
 | CRSF in (telemetry) | FC UART **TX** pad → HT-Bridge | **A1** | 17 |
 | SBUS in (head tracking) | O4 **yellow S.Bus** wire → HT-Bridge | **A2** | 9 |
-| Power | FC 5 V BEC → QT Py **5V**, common **GND** |   |   |
+| Power | FC 5 V BEC → QT Py **5V**, common **GND** |   |   |
 
 ```plaintext
                         +-----------------------+
- FC (serial RX)  RX <---| A0                5V  |<---- FC 5 V BEC
-                 TX --->| A1                GND |<---- GND
- DJI O4 S.Bus --------->| A2    QT Py       3V  |
+ FC (serial RX)  RX &lt;---| A0                5V  |&lt;---- FC 5 V BEC
+                 TX ---&gt;| A1                GND |&lt;---- GND
+ DJI O4 S.Bus ---------&gt;| A2    QT Py       3V  |
                         | A3    ESP32-S3    MO  |
                         | SDA               MI  |
                         | SCL               SCK |
- ELRS RX  RX <----------| TX                RX  |<---- TX  ELRS RX
+ ELRS RX  RX &lt;----------| TX                RX  |&lt;---- TX  ELRS RX
                         |  USB-C: CLI, passthru |
                         +-----------------------+
 ```
@@ -131,14 +134,14 @@ for yours: `qtpy_s3` or `qtpy_s3_n4r2`.
 *   Status LED: the NeoPixel (GPIO39, powered through GPIO38) shows the same blink patterns  
     as the XIAO's LED, in **green** (normal), **red** (safe mode) or **blue** (receiver passthrough).
 *   The STEMMA QT connector, A3, SDA, SCL, MO, MI and SCK are not used.
-*   Flashing HT-Bridge replaces the QT Py's UF2 bootloader. Flash over USB with PlatformIO
+*   Flashing HT-Bridge replaces the QT Py's UF2 bootloader. Flash over USB with PlatformIO  
     (or hold **BOOT** while plugging in); drag-and-drop UF2 is no longer available.
 
 ## Build and flash
 
-**Without building:** download **HT-Bridge-Flasher.exe** from the
-[latest release](https://github.com/ramiss/DJI-Head-Tracking-Bridge-for-ExpressLRS/releases/latest),
-plug the bridge in over USB (disarmed), pick your board and a release, and press **Flash**.
+**Without building:** download **HT-Bridge-Flasher.exe** from the  
+[latest release](https://github.com/ramiss/DJI-Head-Tracking-Bridge-for-ExpressLRS/releases/latest),  
+plug the bridge in over USB (disarmed), pick your board and a release, and press **Flash**.  
 See [flasher/README.md](flasher/README.md).
 
 **Building it yourself** needs [PlatformIO](https://platformio.org/) Core.
@@ -482,7 +485,7 @@ docs/         PASSTHROUGH.md, BENCH_TEST.md, SOAK_TEST.md
 tools/        embed_web.py (UI build step), pio_tasks.py (version + PlatformIO tasks),
               publish_release.py, make_release.py (release assets), soak_test.py (PC reliability test rig)
 flasher/      HT-Bridge Flasher desktop app (PySide6 + esptool)
-.github/      release workflow (tag -> firmware + flasher release), flasher CI build
+.github/      release workflow (tag -&gt; firmware + flasher release), flasher CI build
 ```
 
 ### Architecture in one paragraph
