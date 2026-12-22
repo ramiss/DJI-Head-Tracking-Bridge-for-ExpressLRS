@@ -11,7 +11,7 @@ ELRS input is prioritized and immediately passes through untouched.
 
 Measured latency introduced by the ESP and this firmware is averaging 24 µs, and at worst about 70 µs - which is about 7 / 100,000's of a second, or 0.07 milliseconds, of added latency. Essentially nothing.
 
-\> **Status:** Bench test complete, currently in flight testing.  
+\> **Status:** Testing in flight with no issues, but use at your own risk.  
 \> Work through [docs/BENCH\_TEST.md](docs/BENCH_TEST.md)with **props off** before flying. 
 
 ## What it does
